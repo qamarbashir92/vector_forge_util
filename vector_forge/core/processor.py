@@ -11,7 +11,6 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from qgis.core import (
     QgsApplication,
-    QgsCoordinateReferenceSystem,
     QgsFeatureRequest,
     QgsProcessingFeedback,
     QgsVectorLayer,
@@ -19,7 +18,7 @@ from qgis.core import (
     QgsVirtualLayerDefinition,
 )
 
-from . import mapper, paths, sql_helpers, transforms
+from . import mapper, paths, sql_helpers
 from .qgis_utils import field_definitions, open_file_sources
 from .worker import Step, make_context
 
@@ -196,26 +195,6 @@ def sql_export_steps(vlayer: QgsVectorLayer, output_path: str) -> List[Step]:
     return [Step("export", "native:extractbyexpression",
                  {"INPUT": vlayer, "EXPRESSION": "TRUE", "OUTPUT": output_path},
                  "Export SQL result")]
-
-
-# ----------------------------------------------------------------- transform
-def transform_steps(operation: str, layer: QgsVectorLayer, output_path: str,
-                    options: Dict) -> List[Step]:
-    errs = _check_layer(layer, "Input layer")
-    errs += _check_output(output_path)
-    opts = dict(options)
-    crs = opts.get("target_crs")
-    if isinstance(crs, QgsCoordinateReferenceSystem) and not crs.isValid():
-        opts["target_crs"] = None
-    errs += transforms.validate_options(operation, opts,
-                                        layer.fields().names() if layer else [])
-    if operation == "Clip" and opts.get("overlay") is not None and layer is not None \
-            and opts["overlay"].id() == layer.id():
-        errs.append("Clip overlay must be a different layer than the input.")
-    if errs:
-        raise JobError("\n".join(errs))
-    params = transforms.build_params(operation, layer, output_path, opts)
-    return [Step("transform", transforms.alg_id_for(operation), params, operation)]
 
 
 # ---------------------------------------------------------------- sync runner

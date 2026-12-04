@@ -10,7 +10,7 @@ VectorForge is a QGIS plugin that puts three vector workflows in one window:
 
 1. **Data Mapping & Merge**: map the fields of a 2nd layer onto a primary layer side by side, align both schemas, reproject the 2nd layer if needed, and merge them into one output file.
 2. **SQL**: write SpatiaLite SQL against project layers through QGIS Virtual Layers, preview the result, and export it.
-3. **Data Transformation**: run the QGIS Processing tools Reproject, Buffer, Dissolve, Fix Geometries and Clip, or open QGIS's own tool dialog pre-filled with your inputs.
+3. **Data Tools**: search the whole QGIS Processing Toolbox and use the chosen tool's own QGIS window, embedded in the plugin.
 
 It works with **QGIS 3.22+ (Qt5)** and **QGIS 4.x (Qt6)**. The plugin uses `qgis.PyQt` with fully scoped enums so the same code runs on both.
 
@@ -26,10 +26,10 @@ vector_forge_util/
 │   ├── core/                  # logic, no widgets
 │   │   ├── mapper.py          # field auto-matching, mapping validation, refactorfields mapping (pure Python)
 │   │   ├── sql_helpers.py     # SQL quoting, comment stripping, validation, snippets (pure Python)
-│   │   ├── transforms.py      # operation → Processing algorithm table (pure Python)
+│   │   ├── transforms.py      # Processing Toolbox search ranking + quick tools (pure Python)
 │   │   ├── paths.py           # output path / driver / lock checks (pure Python)
 │   │   ├── logdb.py           # SQLite log/settings/temp-file store (pure Python)
-│   │   ├── processor.py       # MergeJob, virtual-layer SQL, transform steps
+│   │   ├── processor.py       # MergeJob, virtual-layer SQL
 │   │   ├── worker.py          # background pipeline (QgsProcessingAlgRunnerTask / QgsTask)
 │   │   └── qgis_utils.py      # Qt5/Qt6 and QGIS 3/4 compatibility helpers
 │   └── ui/
@@ -88,7 +88,7 @@ After installing:
 
 ### Loader and busy protection
 
-Every action (Refresh, Merge & Export, Preview, Run & Export, Run Transform, Clean temp files) shows an animated **loader overlay**. The overlay covers the window and swallows clicks, and the busy guard ignores repeated triggers, so an action can't start twice. Long operations show step and percent progress, and you can stop them with **Cancel** (or `Esc`).
+Every action (Refresh, Merge & Export, Preview, Run & Export, opening and running a transformation tool, Clean temp files) shows an animated **loader overlay**. The overlay covers the window and swallows clicks, and the busy guard ignores repeated triggers, so an action can't start twice. Long operations show step and percent progress, and you can stop them with **Cancel** (or `Esc`).
 
 ### Tab 1: Data Mapping & Merge
 
@@ -118,17 +118,16 @@ Before anything runs, validation checks for:
 - **Run & Export** writes the result to disk and can load it into the map.
 - Each run must be a single `SELECT`/`WITH` statement. `--` and `/* */` comments are ignored. If the editor holds several statements, select the one you want to run.
 
-### Tab 3: Data Transformation
+### Tab 3: Data Tools
 
-VectorForge reuses the existing QGIS tools. Pick a layer and an operation, fill in the inputs, choose an output, and press **Run Transform**. The **QGIS tool** link opens QGIS's own Processing dialog for the same algorithm, pre-filled with your inputs, so you can use advanced options.
+This tab is a gateway to the whole **QGIS Processing Toolbox**. It includes QGIS native, GDAL and GRASS tools, plus tools from any providers that plugins add.
 
-| Operation       | Algorithm               | Inputs                       |
-| --------------- | ----------------------- | ---------------------------- |
-| Reproject Layer | `native:reprojectlayer` | target CRS                   |
-| Buffer          | `native:buffer`         | distance, segments, dissolve |
-| Dissolve        | `native:dissolve`       | dissolve fields              |
-| Fix Geometries  | `native:fixgeometries`  | none                         |
-| Clip            | `native:clip`           | polygon overlay layer        |
+1. **Find a tool.** Type in the **Tool** search box. Matches come from every toolbox tool by name, id, group, provider or tag. Exact and prefix name matches are listed first. All the words you type must match, so `ring buffer` finds *Multi-ring buffer*. You can also open the dropdown to browse the full list, or use a **Quick tools** button (Reproject Layer, Buffer, Dissolve, Fix Geometries, Clip).
+2. **Use the tool.** When you choose a tool, its own QGIS window opens **inside the plugin**. It's the same window as the Processing Toolbox, with Parameters, Log, Help, *Run as Batch Process* and the "Open output file after running" options. Fill in the inputs there and press **Run**.
+3. **Loader while it runs.** The VectorForge loader covers the window and shows the tool's progress. **Cancel** stops the tool if the tool supports cancelling. The run is recorded in History. If QGIS rejects the parameters, its warning appears and the loader clears.
+4. **Close.** QGIS's **Close** button removes the tool and shows the placeholder again. Picking another tool replaces the current one.
+
+The tool list refreshes by itself when Processing providers are added or removed, for example when a plugin is enabled.
 
 ### Tab 4: History & Log
 
@@ -151,7 +150,7 @@ Runtime data lives in `vector_forge/data/`, which git ignores:
 
 ## Tests
 
-The pure logic in `mapper`, `sql_helpers`, `paths`, `transforms` and `logdb` has no QGIS imports. It runs with any Python 3.8+ interpreter:
+The pure logic in `mapper`, `sql_helpers`, `paths`, `transforms` (tool search) and `logdb` has no QGIS imports. It runs with any Python 3.8+ interpreter:
 
 ```bash
 python -m unittest discover -s tests -t . -v

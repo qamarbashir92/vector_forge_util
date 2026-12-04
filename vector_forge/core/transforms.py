@@ -1,98 +1,72 @@
-"""Data-transformation operation table (pure Python, unit-testable).
+"""Processing Toolbox search index (pure Python, unit-testable).
 
-Each operation maps to an existing QGIS Processing algorithm; VectorForge only
-collects the inputs and either runs the tool or opens QGIS's own tool dialog
-pre-filled with the same parameters.
+The Data Tools tab lets the user search every algorithm of the QGIS
+Processing Toolbox and opens the chosen tool's own QGIS dialog inside the
+plugin. This module ranks tools for a search string; the QGIS side only
+builds ``ToolEntry`` objects from the processing registry.
 """
 
-from typing import Any, Dict, List
+from dataclasses import dataclass, field
+from typing import Iterable, List, Sequence, Tuple
 
-OPERATIONS: Dict[str, Dict[str, Any]] = {
-    "Reproject Layer": {
-        "alg_id": "native:reprojectlayer",
-        "help": "Reprojects a vector layer to a different CRS.",
-    },
-    "Buffer": {
-        "alg_id": "native:buffer",
-        "help": "Computes a buffer area for all features (distance in layer units).",
-    },
-    "Dissolve": {
-        "alg_id": "native:dissolve",
-        "help": "Merges features, optionally grouped by one or more fields.",
-    },
-    "Fix Geometries": {
-        "alg_id": "native:fixgeometries",
-        "help": "Attempts to create valid representations of invalid geometries.",
-    },
-    "Clip": {
-        "alg_id": "native:clip",
-        "help": "Clips the layer using the features of a polygon overlay layer.",
-    },
-}
-
-OPERATION_NAMES = tuple(OPERATIONS.keys())
+# Shortcut buttons shown above the search box.
+QUICK_TOOLS: Tuple[Tuple[str, str], ...] = (
+    ("Reproject Layer", "native:reprojectlayer"),
+    ("Buffer", "native:buffer"),
+    ("Dissolve", "native:dissolve"),
+    ("Fix Geometries", "native:fixgeometries"),
+    ("Clip", "native:clip"),
+)
 
 
-def alg_id_for(operation: str) -> str:
-    try:
-        return OPERATIONS[operation]["alg_id"]
-    except KeyError:
-        raise KeyError(f"Unknown operation '{operation}'") from None
+@dataclass
+class ToolEntry:
+    alg_id: str
+    name: str
+    group: str = ""
+    provider: str = ""
+    tags: Sequence[str] = field(default_factory=tuple)
+
+    @property
+    def label(self) -> str:
+        """Unique, human-readable text used in the dropdown."""
+        where = f"{self.provider}: {self.group}" if self.group else self.provider
+        return f"{self.name}  —  {where}  [{self.alg_id}]"
+
+    def haystack(self) -> str:
+        return " ".join([self.name, self.alg_id, self.group, self.provider,
+                         " ".join(self.tags)]).lower()
 
 
-def build_params(operation: str, input_layer: Any, output: str,
-                 options: Dict[str, Any]) -> Dict[str, Any]:
-    """Processing parameters for ``operation``.
-
-    ``options`` keys per operation:
-      Reproject Layer: target_crs
-      Buffer:          distance, segments (5), dissolve (False)
-      Dissolve:        fields (list[str])
-      Clip:            overlay
-    """
-    p: Dict[str, Any] = {"INPUT": input_layer, "OUTPUT": output}
-    if operation == "Reproject Layer":
-        p["TARGET_CRS"] = options["target_crs"]
-    elif operation == "Buffer":
-        p.update({
-            "DISTANCE": float(options.get("distance", 0)),
-            "SEGMENTS": int(options.get("segments", 5)),
-            "END_CAP_STYLE": int(options.get("end_cap", 0)),
-            "JOIN_STYLE": int(options.get("join", 0)),
-            "MITER_LIMIT": 2,
-            "DISSOLVE": bool(options.get("dissolve", False)),
-        })
-    elif operation == "Dissolve":
-        p["FIELD"] = list(options.get("fields") or [])
-    elif operation == "Fix Geometries":
-        pass
-    elif operation == "Clip":
-        p["OVERLAY"] = options["overlay"]
-    else:
-        raise KeyError(f"Unknown operation '{operation}'")
-    return p
+def _score(q: str, e: ToolEntry) -> int:
+    """Lower is better; -1 = no match."""
+    name = e.name.lower()
+    tokens = q.split()
+    hay = e.haystack()
+    if not all(t in hay for t in tokens):
+        return -1
+    if name == q or e.alg_id.lower() == q:
+        return 0
+    if name.startswith(q):
+        return 1
+    if any(w.startswith(q) for w in name.replace("-", " ").replace("(", " ").split()):
+        return 2
+    if q in name:
+        return 3
+    if all(t in name for t in tokens):
+        return 4
+    if q in e.alg_id.lower():
+        return 5
+    return 6  # matched via group / provider / tags
 
 
-def validate_options(operation: str, options: Dict[str, Any],
-                     available_fields: List[str] = ()) -> List[str]:
-    """Return a list of problems with ``options`` (empty = OK)."""
-    errs: List[str] = []
-    if operation not in OPERATIONS:
-        return [f"Unknown operation '{operation}'"]
-    if operation == "Reproject Layer" and not options.get("target_crs"):
-        errs.append("Choose a valid target CRS.")
-    if operation == "Buffer":
-        try:
-            if float(options.get("distance", 0)) == 0:
-                errs.append("Buffer distance must not be 0.")
-        except (TypeError, ValueError):
-            errs.append("Buffer distance must be a number.")
-        if int(options.get("segments", 5)) < 1:
-            errs.append("Segments must be at least 1.")
-    if operation == "Dissolve":
-        missing = [f for f in options.get("fields") or [] if f not in available_fields]
-        if missing:
-            errs.append("Dissolve field(s) not found: " + ", ".join(missing))
-    if operation == "Clip" and options.get("overlay") is None:
-        errs.append("Choose a polygon overlay layer for Clip.")
-    return errs
+def rank_tools(query: str, entries: Iterable[ToolEntry], limit: int = 200) -> List[ToolEntry]:
+    """Entries matching every word of ``query``, best matches first.
+    An empty query returns all entries sorted by name."""
+    q = " ".join((query or "").lower().split())
+    entries = list(entries)
+    if not q:
+        return sorted(entries, key=lambda e: (e.name.lower(), e.alg_id))[:limit]
+    scored = [(s, e) for e in entries for s in [_score(q, e)] if s >= 0]
+    scored.sort(key=lambda se: (se[0], se[1].name.lower(), se[1].alg_id))
+    return [e for _s, e in scored[:limit]]

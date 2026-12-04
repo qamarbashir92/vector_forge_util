@@ -32,30 +32,63 @@ class PathTests(unittest.TestCase):
         self.assertEqual(paths.source_file_path("C:/a.gpkg|layername=x"), "C:/a.gpkg")
 
 
-class TransformTests(unittest.TestCase):
-    def test_alg_ids(self):
-        self.assertEqual(transforms.alg_id_for("Buffer"), "native:buffer")
-        self.assertEqual(transforms.alg_id_for("Clip"), "native:clip")
-        with self.assertRaises(KeyError):
-            transforms.alg_id_for("Nope")
+def _e(alg_id, name, group="", provider="QGIS", tags=()):
+    return transforms.ToolEntry(alg_id, name, group, provider, tags)
 
-    def test_params(self):
-        p = transforms.build_params("Buffer", "L", "o.gpkg", {"distance": "5", "dissolve": 1})
-        self.assertEqual(p["DISTANCE"], 5.0)
-        self.assertTrue(p["DISSOLVE"])
-        self.assertEqual(p["SEGMENTS"], 5)
-        p = transforms.build_params("Dissolve", "L", "o.gpkg", {"fields": ["a"]})
-        self.assertEqual(p["FIELD"], ["a"])
-        p = transforms.build_params("Fix Geometries", "L", "o.gpkg", {})
-        self.assertEqual(p, {"INPUT": "L", "OUTPUT": "o.gpkg"})
 
-    def test_validate(self):
-        self.assertTrue(transforms.validate_options("Buffer", {"distance": 0}))
-        self.assertFalse(transforms.validate_options("Buffer", {"distance": 1}))
-        self.assertTrue(transforms.validate_options("Reproject Layer", {}))
-        self.assertTrue(transforms.validate_options("Clip", {"overlay": None}))
-        self.assertTrue(transforms.validate_options("Dissolve", {"fields": ["z"]}, ["a"]))
-        self.assertFalse(transforms.validate_options("Dissolve", {"fields": ["a"]}, ["a"]))
+ENTRIES = [
+    _e("native:buffer", "Buffer", "Vector geometry", tags=("grow", "around")),
+    _e("native:multiringconstantbuffer", "Multi-ring buffer (constant distance)",
+       "Vector geometry"),
+    _e("native:singlesidedbuffer", "Single sided buffer", "Vector geometry"),
+    _e("gdal:buffervectors", "Buffer vectors", "Vector geoprocessing", "GDAL"),
+    _e("native:clip", "Clip", "Vector overlay", tags=("cut", "extent")),
+    _e("native:dissolve", "Dissolve", "Vector geometry"),
+    _e("native:reprojectlayer", "Reproject layer", "Vector general",
+       tags=("transform", "crs")),
+]
+
+
+class ToolSearchTests(unittest.TestCase):
+    def ids(self, q, limit=200):
+        return [e.alg_id for e in transforms.rank_tools(q, ENTRIES, limit)]
+
+    def test_empty_query_sorted_by_name(self):
+        names = [e.name for e in transforms.rank_tools("", ENTRIES)]
+        self.assertEqual(names, sorted(names, key=str.lower))
+
+    def test_exact_name_first_then_prefix_then_word(self):
+        ids = self.ids("buffer")
+        self.assertEqual(ids[0], "native:buffer")
+        self.assertEqual(ids[1], "gdal:buffervectors")        # name starts with
+        self.assertIn("native:singlesidedbuffer", ids)          # contained
+        self.assertNotIn("native:clip", ids)
+
+    def test_case_and_whitespace_insensitive(self):
+        self.assertEqual(self.ids("  CLIP ")[0], "native:clip")
+
+    def test_multi_word_all_must_match(self):
+        self.assertEqual(self.ids("ring buffer"), ["native:multiringconstantbuffer"])
+
+    def test_search_by_id_group_provider_tag(self):
+        self.assertEqual(self.ids("native:dissolve"), ["native:dissolve"])
+        self.assertEqual(self.ids("crs"), ["native:reprojectlayer"])
+        self.assertEqual(self.ids("cut"), ["native:clip"])
+        self.assertEqual(self.ids("gdal"), ["gdal:buffervectors"])
+        self.assertIn("native:clip", self.ids("overlay"))
+
+    def test_no_match_and_limit(self):
+        self.assertEqual(self.ids("zzzz"), [])
+        self.assertEqual(len(self.ids("buffer", limit=2)), 2)
+
+    def test_label_unique_and_readable(self):
+        e = ENTRIES[0]
+        self.assertEqual(e.label, "Buffer  —  QGIS: Vector geometry  [native:buffer]")
+        self.assertEqual(len({x.label for x in ENTRIES}), len(ENTRIES))
+
+    def test_quick_tools(self):
+        self.assertIn(("Buffer", "native:buffer"), transforms.QUICK_TOOLS)
+        self.assertEqual(len(transforms.QUICK_TOOLS), 5)
 
 
 if __name__ == "__main__":

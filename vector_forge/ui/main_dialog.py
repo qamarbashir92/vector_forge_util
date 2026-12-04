@@ -89,7 +89,7 @@ class MainDialog(QDialog):
         self.history_tab = HistoryTab(self)
         self.tabs.addTab(self.mapping_tab, "Data Mapping && Merge")
         self.tabs.addTab(self.sql_tab, "SQL")
-        self.tabs.addTab(self.transform_tab, "Data Transformation")
+        self.tabs.addTab(self.transform_tab, "Data Tools")
         self.tabs.addTab(self.history_tab, "History && Log")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         root.addWidget(self.tabs, 1)
@@ -276,6 +276,7 @@ class MainDialog(QDialog):
             except (TypeError, RuntimeError):
                 pass
         self.mapping_tab.unwatch_layers()
+        self.transform_tab.cleanup()
         if self._job is not None:
             self._job.cancel()
         self.db.info("Dialog closed", "ui")

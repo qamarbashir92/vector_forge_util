@@ -101,3 +101,37 @@ def message_level(name: str):
     if enum is not None and hasattr(enum, name):
         return getattr(enum, name)
     return getattr(Qgis, name)
+
+
+def _alg_flag(name: str):
+    """Processing algorithm flag across QGIS versions (e.g. 'HideFromToolbox')."""
+    enum = getattr(Qgis, "ProcessingAlgorithmFlag", None)
+    if enum is not None and hasattr(enum, name):
+        return getattr(enum, name)
+    from qgis.core import QgsProcessingAlgorithm
+    return getattr(QgsProcessingAlgorithm, "Flag" + name)
+
+
+def toolbox_entries():
+    """All Processing Toolbox algorithms as ``transforms.ToolEntry`` objects
+    (hidden and deprecated algorithms are skipped)."""
+    from qgis.core import QgsApplication
+
+    from .transforms import ToolEntry
+
+    hidden = _alg_flag("HideFromToolbox")
+    deprecated = _alg_flag("Deprecated")
+    out = []
+    for alg in QgsApplication.processingRegistry().algorithms():
+        flags = alg.flags()
+        if flags & hidden or flags & deprecated:
+            continue
+        prov = alg.provider()
+        out.append(ToolEntry(
+            alg_id=alg.id(),
+            name=alg.displayName(),
+            group=alg.group(),
+            provider=prov.name() if prov is not None else "",
+            tags=tuple(alg.tags()),
+        ))
+    return out

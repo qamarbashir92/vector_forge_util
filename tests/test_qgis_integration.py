@@ -144,17 +144,15 @@ class ProcessingIntegration(unittest.TestCase):
         with self.assertRaises(JobError):
             build_virtual_layer([("pa", self.a)], "SELECT nope FROM missing_table")
 
-    def test_transform_buffer_and_validation(self):
-        from qgis.core import QgsVectorLayer
-        from vector_forge.core.processor import JobError, run_steps_sync, transform_steps
-        out = self.out("buf.shp")
-        run_steps_sync(transform_steps("Buffer", self.a, out, {"distance": 0.1}))
-        self.assertEqual(QgsVectorLayer(out, "b", "ogr").featureCount(), 2)
-        with self.assertRaises(JobError):
-            transform_steps("Clip", self.a, self.out("c.gpkg"), {"overlay": self.a})
-        out2 = self.out("diss.gpkg")
-        run_steps_sync(transform_steps("Dissolve", self.a, out2, {"fields": []}))
-        self.assertEqual(QgsVectorLayer(out2, "d", "ogr").featureCount(), 1)
+    def test_toolbox_entries(self):
+        from vector_forge.core.qgis_utils import toolbox_entries
+        from vector_forge.core.transforms import QUICK_TOOLS, rank_tools
+        entries = toolbox_entries()
+        ids = {e.alg_id for e in entries}
+        self.assertGreater(len(entries), 100)
+        for _name, alg_id in QUICK_TOOLS:
+            self.assertIn(alg_id, ids)
+        self.assertEqual(rank_tools("buffer", entries)[0].alg_id, "native:buffer")
 
     def test_dialog_smoke(self):
         from vector_forge.ui.main_dialog import MainDialog
@@ -172,7 +170,6 @@ class ProcessingIntegration(unittest.TestCase):
         loop = QEventLoop()
         QTimer.singleShot(400, loop.quit)
         loop.exec()
-        self.assertEqual(dlg.transform_tab.layer_cb.count(), 3)
         self.assertEqual(dlg.sql_tab.layer_list.count(), 3)
         # busy guard: a second start is ignored while the loader is up
         dlg.loader_start("x")
@@ -258,17 +255,59 @@ class ProcessingIntegration(unittest.TestCase):
         self.assertEqual(st.result_table.columnCount(), 1)
         self.assertEqual(st.result_table.item(0, 0).text(), "2")
 
-        tt = dlg.transform_tab
-        tt.layer_cb.select_layer_id(self.a.id())
-        tt.op_cb.setCurrentText("Fix Geometries")
-        tt.output.edit.setText(self.out("fixed.geojson"))
-        dlg.add_to_map_chk.setChecked(False)
-        tt.run_btn.click()
-        self._wait_idle(dlg)
-        self.assertEqual(errors, [])
-        self.assertTrue(os.path.exists(self.out("fixed.geojson")))
+        self._run_embedded_tool(dlg, errors)
         dlg.cleanup()
         dlg.deleteLater()
+
+    def _run_embedded_tool(self, dlg, errors):
+        from qgis.core import QgsVectorLayer
+        from qgis.PyQt.QtCore import QEventLoop, QTimer
+        tt = dlg.transform_tab
+        dlg.tabs.setCurrentWidget(tt)
+        self.assertGreater(tt.tool_cb.count(), 100)
+        # typing filters the whole toolbox
+        tt.tool_cb.lineEdit().setText("buffer")
+        tt._on_search("buffer")
+        first = tt._cmodel.stringList()[0]
+        self.assertIn("[native:buffer]", first)
+        tt._on_completer_activated(first)            # choose it
+        self._wait_idle(dlg)
+        tool = tt.current_tool()
+        self.assertIsNotNone(tool, errors)
+        self.assertIs(tool.parentWidget(), tt.host)  # embedded, not a separate window
+        self.assertTrue(tool.isVisible())
+        self.assertTrue(tt.placeholder.isHidden())
+
+        out = self.out("embedded_buffer.gpkg")
+        tool.setParameters({"INPUT": self.a, "DISTANCE": 0.2, "OUTPUT": out})
+        tool.runButton().click()
+        self.assertTrue(dlg.is_busy())               # loader is up while it runs
+        self.assertTrue(dlg.loader.isVisible())
+        self._wait_idle(dlg)
+        loop = QEventLoop()
+        QTimer.singleShot(300, loop.quit)
+        loop.exec()
+        self.assertEqual(QgsVectorLayer(out, "b", "ogr").featureCount(), 2)
+        run = self.db.recent_runs()[0]
+        self.assertEqual(run[2:4], ("transform", "success"))
+
+        # a bad run (missing input) is rejected by QGIS and the loader clears
+        tt.open_tool("native:clip")
+        self._wait_idle(dlg)
+        self.assertIsNot(tt.current_tool(), tool)
+        clip = tt.current_tool()
+        QTimer.singleShot(200, lambda: [w.close() for w in __import__(
+            "qgis.PyQt.QtWidgets", fromlist=["QApplication"]).QApplication.topLevelWidgets()
+            if w.isVisible() and w.inherits("QMessageBox")])
+        clip.setParameters({"INPUT": None, "OVERLAY": None, "OUTPUT": self.out("c.gpkg")})
+        clip.runButton().click()
+        self._wait_idle(dlg)
+        self.assertFalse(dlg.loader.isVisible())
+
+        # QGIS "Close" button removes the tool and restores the placeholder
+        clip.reject()
+        self.assertIsNone(tt.current_tool())
+        self.assertFalse(tt.placeholder.isHidden())
 
 
 if __name__ == "__main__":

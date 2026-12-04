@@ -1,0 +1,103 @@
+"""Small QGIS helpers that smooth over QGIS 3 (Qt5) / QGIS 4 (Qt6) differences."""
+
+from qgis.core import (
+    Qgis,
+    QgsFeatureRequest,
+    QgsProject,
+    QgsVectorLayer,
+)
+
+from .paths import source_file_path
+
+
+def enum_value(v) -> int:
+    """int() for both PyQt5 ints and PyQt6 Enum members."""
+    try:
+        return int(v)
+    except TypeError:
+        return int(v.value)
+
+
+def field_definitions(layer: QgsVectorLayer) -> dict:
+    """Plain-dict field definitions keyed by name (input for core.mapper)."""
+    defs = {}
+    for f in layer.fields():
+        try:
+            sub = enum_value(f.subType())
+        except Exception:  # noqa: BLE001 - very old QGIS
+            sub = 0
+        defs[f.name()] = {
+            "name": f.name(),
+            "type": enum_value(f.type()),
+            "type_name": f.typeName(),
+            "length": f.length(),
+            "precision": f.precision(),
+            "sub_type": sub,
+        }
+    return defs
+
+
+def project_vector_layers():
+    """All valid vector layers in the current project, in layer-tree order."""
+    project = QgsProject.instance()
+    root = project.layerTreeRoot()
+    ordered = []
+    seen = set()
+    for node in root.findLayers():
+        lyr = node.layer()
+        if isinstance(lyr, QgsVectorLayer) and lyr.isValid() and lyr.id() not in seen:
+            ordered.append(lyr)
+            seen.add(lyr.id())
+    # Layers not in the tree (rare) still count.
+    for lyr in project.mapLayers().values():
+        if isinstance(lyr, QgsVectorLayer) and lyr.isValid() and lyr.id() not in seen:
+            ordered.append(lyr)
+            seen.add(lyr.id())
+    return ordered
+
+
+def open_file_sources():
+    """File paths of all project layers (used to avoid overwriting open files)."""
+    out = []
+    for lyr in QgsProject.instance().mapLayers().values():
+        p = source_file_path(lyr.source())
+        if p:
+            out.append(p)
+    return out
+
+
+def is_spatial(layer: QgsVectorLayer) -> bool:
+    return layer.isSpatial()
+
+
+def geometry_type_name(layer: QgsVectorLayer) -> str:
+    try:
+        from qgis.core import QgsWkbTypes
+        return QgsWkbTypes.geometryDisplayString(layer.geometryType())
+    except Exception:  # noqa: BLE001
+        return str(layer.geometryType())
+
+
+def is_polygon_layer(layer: QgsVectorLayer) -> bool:
+    gt = layer.geometryType()
+    poly = getattr(getattr(Qgis, "GeometryType", None), "Polygon", None)
+    if poly is None:
+        from qgis.core import QgsWkbTypes
+        poly = QgsWkbTypes.PolygonGeometry
+    return gt == poly
+
+
+def no_geometry_check_value():
+    """Value for QgsProcessingContext.setInvalidGeometryCheck(): skip checks."""
+    enum = getattr(Qgis, "InvalidGeometryCheck", None)
+    if enum is not None:
+        return enum.NoCheck
+    return QgsFeatureRequest.GeometryNoCheck
+
+
+def message_level(name: str):
+    """Qgis.MessageLevel member by name ('Info', 'Warning', 'Critical', 'Success')."""
+    enum = getattr(Qgis, "MessageLevel", None)
+    if enum is not None and hasattr(enum, name):
+        return getattr(enum, name)
+    return getattr(Qgis, name)

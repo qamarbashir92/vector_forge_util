@@ -1,0 +1,18 @@
+[general]
+name=VectorForge
+qgisMinimumVersion=3.22
+qgisMaximumVersion=4.99
+supportsQt6=True
+description=Field mapping & merge, spatial SQL (virtual layers) and data transformation in one window.
+about=VectorForge brings three vector workflows into a single window: (1) side-by-side field mapping and merge of two layers with schema alignment and automatic reprojection, (2) a Spatial SQL query builder on QGIS Virtual Layers with preview and export, and (3) quick access to QGIS Processing transformation tools. Heavy work runs in background tasks behind a loader overlay; runs and logs are kept in a local SQLite database.
+version=0.1.0
+author=Qamar Bashir
+email=
+homepage=https://github.com/qamarbashir92/vector_forge_util
+tracker=https://github.com/qamarbashir92/vector_forge_util/issues
+repository=https://github.com/qamarbashir92/vector_forge_util
+category=Vector
+icon=icon.svg
+experimental=True
+deprecated=False
+tags=vector,merge,field mapping,sql,virtual layer,spatialite,processing

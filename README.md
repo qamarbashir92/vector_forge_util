@@ -1,0 +1,168 @@
+# VectorForge (QGIS plugin)
+
+VectorForge is a QGIS plugin that puts three vector workflows in one window:
+
+1. **Data Mapping & Merge**: map the fields of a 2nd layer onto a primary layer side by side, align both schemas, reproject the 2nd layer if needed, and merge them into one output file.
+2. **Spatial SQL & Query Builder**: write SpatiaLite SQL against project layers through QGIS Virtual Layers, preview the result, and export it.
+3. **Data Transformation**: run the QGIS Processing tools Reproject, Buffer, Dissolve, Fix Geometries and Clip, or open QGIS's own tool dialog pre-filled with your inputs.
+
+It works with **QGIS 3.22+ (Qt5)** and **QGIS 4.x (Qt6)**. The plugin uses `qgis.PyQt` with fully scoped enums so the same code runs on both.
+
+## Repository layout
+
+```
+vector_forge_util/
+├── vector_forge/              # the QGIS plugin package (this folder goes into python/plugins)
+│   ├── __init__.py            # classFactory
+│   ├── metadata.txt
+│   ├── plugin.py              # toolbar button + Vector menu entry
+│   ├── icon.svg
+│   ├── core/                  # logic, no widgets
+│   │   ├── mapper.py          # field auto-matching, mapping validation, refactorfields mapping (pure Python)
+│   │   ├── sql_helpers.py     # SQL/expression quoting, snippets, filter builder (pure Python)
+│   │   ├── transforms.py      # operation → Processing algorithm table (pure Python)
+│   │   ├── paths.py           # output path / driver / lock checks (pure Python)
+│   │   ├── logdb.py           # SQLite log/settings/temp-file store (pure Python)
+│   │   ├── processor.py       # MergeJob, virtual-layer SQL, transform steps
+│   │   ├── worker.py          # background pipeline (QgsProcessingAlgRunnerTask / QgsTask)
+│   │   └── qgis_utils.py      # Qt5/Qt6 and QGIS 3/4 compatibility helpers
+│   └── ui/
+│       ├── main_dialog.py     # single window: top bar, tabs, busy and loader handling
+│       ├── loader.py          # animated loader overlay (blocks repeated clicks)
+│       ├── mapping_tab.py, sql_tab.py, transform_tab.py, history_tab.py
+│       └── widgets.py         # project-synced layer combo and checklist, output path picker
+├── scripts/install_plugin.py  # symlink or copy the plugin into a QGIS profile
+└── tests/                     # unit tests (pure Python) + QGIS integration tests
+```
+
+## Install for development
+
+```bash
+git clone https://github.com/qamarbashir92/vector_forge_util.git
+cd vector_forge_util
+
+# Symlink vector_forge/ into every QGIS 3/4 "default" profile that exists
+python scripts/install_plugin.py
+
+# Other options
+python scripts/install_plugin.py --qgis 4 --profile default   # a single QGIS version or profile
+python scripts/install_plugin.py --mode copy                   # copy instead of linking
+python scripts/install_plugin.py --dest "/path/to/python/plugins"
+python scripts/install_plugin.py --uninstall
+```
+
+The script looks for profiles in these folders:
+
+| OS      | Profile folder |
+|---------|----------------|
+| Windows | `%APPDATA%\QGIS\QGIS3\profiles\<profile>` (and `QGIS4`) |
+| macOS   | `~/Library/Application Support/QGIS/QGIS3/profiles/<profile>` |
+| Linux   | `~/.local/share/QGIS/QGIS3/profiles/<profile>` |
+
+On Windows, a real symlink needs Developer Mode or an admin shell. Without either, the script creates a **directory junction**, which needs no special rights. In link mode, edits you make in the repo are live in QGIS.
+
+After installing:
+
+1. Restart QGIS.
+2. Open **Plugins → Manage and Install Plugins → Installed** and enable **VectorForge**. Experimental plugins must be allowed in *Settings*.
+3. Open the plugin from the toolbar icon or from **Vector → VectorForge**.
+
+### Reloading code with Plugin Reloader
+
+1. Install **Plugin Reloader** from the plugin manager.
+2. Open its configuration, choose `vector_forge`, and optionally tick *Run the plugin after reloading*.
+3. After editing code, press the Plugin Reloader button (or `F5` when configured). This unloads VectorForge, re-imports the modules and loads it again. You don't need to restart QGIS.
+
+## Using the plugin
+
+### Top bar (all tabs)
+- **Refresh** reloads vector layers from the Layers panel. The plugin also syncs automatically on `layersAdded`, `layersRemoved` and project clear. Current selections are kept when those layers still exist.
+- **Add result to QGIS map** (checked by default) loads each output into the project.
+
+### Loader and busy protection
+Every action (Refresh, Merge & Export, Preview, Run & Export, Run Transform, Clean temp files) shows an animated **loader overlay**. The overlay covers the window and swallows clicks, and the busy guard ignores repeated triggers, so an action can't start twice. Long operations show step and percent progress, and you can stop them with **Cancel** (or `Esc`).
+
+### Tab 1: Data Mapping & Merge
+1. Pick a **Primary Layer** and a **2nd Layer**. A second, distinct layer is picked automatically.
+2. The table lists every primary column next to a dropdown of 2nd-layer columns. Columns are auto-matched in this order: exact name, then case-insensitive, then a normalized match that ignores `_`, spaces and case. Matching runs again when either layer or its columns change.
+3. Edit **Output Field Name** and untick **Include** for columns you don't want. Choose `<None>` to fill a column with NULL for 2nd-layer features.
+4. Choose an output file (`.gpkg`, `.shp` or `.geojson`) and press **Merge & Export**.
+
+The merge pipeline runs in a background thread:
+`native:refactorfields` (primary) → `native:refactorfields` (2nd, `NULL` for `<None>`) → `native:reprojectlayer` (only if the CRSs differ) → `native:mergevectorlayers` → `native:deletecolumn` (removes the `layer`/`path` tracking fields unless you choose to keep them).
+
+Before anything runs, validation checks for:
+- empty, invalid or identical layers
+- different geometry types
+- duplicate or empty output names
+- Shapefile's 10-character field name limit
+- reserved names
+- output paths that are missing, unwritable, locked, or currently loaded in the project
+
+### Tab 2: Spatial SQL & Query
+- Tick layers in the list. Each layer appears as a SQL table under a safe alias such as `roads_2024`. Double-click a layer to insert its alias.
+- Quick-insert buttons add templates for `ST_Intersects`, `ST_Within`, `ST_Buffer`, `ST_Distance`, `ST_Area` and `GROUP BY`. The geometry column of a layer is named `geometry`.
+- The **Filter helper** builds a correctly quoted condition (`=`, `LIKE`, `IN`, `IS NULL`, …) and appends it to the query as `WHERE`/`AND`. For grouped or ordered queries, it wraps the query in a subquery instead.
+- **Preview** counts the rows and shows a sample in a background task.
+- **Run & Export** writes the result to disk and can load it into the map.
+- Only single `SELECT`/`WITH` statements are allowed.
+
+### Tab 3: Data Transformation
+VectorForge reuses the existing QGIS tools. Pick a layer and an operation, fill in the inputs, choose an output, and press **Run Transform**. The **QGIS tool** link opens QGIS's own Processing dialog for the same algorithm, pre-filled with your inputs, so you can use advanced options.
+
+| Operation      | Algorithm               | Inputs |
+|----------------|-------------------------|--------|
+| Reproject Layer| `native:reprojectlayer` | target CRS |
+| Buffer         | `native:buffer`         | distance, segments, dissolve |
+| Dissolve       | `native:dissolve`       | dissolve fields |
+| Fix Geometries | `native:fixgeometries`  | none |
+| Clip           | `native:clip`           | polygon overlay layer |
+
+### Tab 4: History & Log
+This tab shows the run history and log lines from the plugin database. Buttons:
+- **Clean temp files**: deletes intermediate files.
+- **Clear history**: removes the run history and log lines.
+- **Open data folder**: opens the folder that holds the database.
+
+## Plugin data (SQLite)
+
+Runtime data lives in `vector_forge/data/`, which git ignores:
+
+- `vectorforge.db` has four tables:
+  - `logs`: log lines
+  - `runs`: one row per operation, with parameters, status, duration and output path
+  - `settings`: last used paths and SQL
+  - `temp_files`: intermediate files waiting to be cleaned up
+- `tmp/` holds intermediate files from the merge pipeline. Files older than one day are purged when the plugin loads. **Clean temp files** purges them immediately.
+
+## Tests
+
+The pure logic in `mapper`, `sql_helpers`, `paths`, `transforms` and `logdb` has no QGIS imports. It runs with any Python 3.8+ interpreter:
+
+```bash
+python -m unittest discover -s tests -t . -v
+# or, if pytest is installed:
+python -m pytest tests -v
+```
+
+`tests/test_qgis_integration.py` runs the real Processing pipeline (sync and background) and drives the dialog headlessly. It needs **QGIS's Python**; with any other interpreter it is skipped automatically.
+
+```bat
+:: Windows (OSGeo4W / standalone installer). Adjust the version folder.
+"C:\Program Files\QGIS 4.0.1\bin\python-qgis.bat" -m unittest discover -s tests -t . -v
+```
+
+```bash
+# Linux
+QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests -t . -v
+# macOS (QGIS.app bundle)
+/Applications/QGIS.app/Contents/MacOS/bin/python3 -m unittest discover -s tests -t . -v
+```
+
+## Packaging
+
+To build a zip for *Install from ZIP*, run this from the repo root:
+
+```bash
+python scripts/install_plugin.py --mode copy --dest build && (cd build && zip -r ../vector_forge.zip vector_forge)
+```

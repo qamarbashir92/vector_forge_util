@@ -1,0 +1,251 @@
+"""Integration tests that need QGIS (skipped automatically elsewhere).
+
+Run with QGIS's Python, e.g. on Windows:
+    "C:\\Program Files\\QGIS 4.0.1\\bin\\python-qgis.bat" -m unittest tests.test_qgis_integration -v
+"""
+import os
+import sys
+import tempfile
+import unittest
+
+from tests import _path  # noqa: F401
+
+try:
+    from qgis.core import QgsApplication
+    HAVE_QGIS = True
+except ImportError:  # pragma: no cover
+    HAVE_QGIS = False
+
+_APP = None
+
+
+def setUpModule():
+    global _APP
+    if not HAVE_QGIS:
+        return
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    _APP = QgsApplication([], True)
+    _APP.initQgis()
+    plugins = os.path.join(QgsApplication.pkgDataPath(), "python", "plugins")
+    if plugins not in sys.path:
+        sys.path.append(plugins)
+    from processing.core.Processing import Processing
+    Processing.initialize()
+
+
+def _layer(name, crs, fields, rows, geom="Polygon"):
+    from qgis.core import QgsFeature, QgsGeometry, QgsProject, QgsVectorLayer
+    lyr = QgsVectorLayer(f"{geom}?crs={crs}&" + "&".join(f"field={f}" for f in fields),
+                         name, "memory")
+    feats = []
+    for wkt, attrs in rows:
+        f = QgsFeature(lyr.fields())
+        f.setGeometry(QgsGeometry.fromWkt(wkt))
+        f.setAttributes(attrs)
+        feats.append(f)
+    lyr.dataProvider().addFeatures(feats)
+    lyr.updateExtents()
+    QgsProject.instance().addMapLayer(lyr)
+    return lyr
+
+
+SQ = "POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))"
+SQ2 = "POLYGON((0.5 0.5, 2 0.5, 2 2, 0.5 2, 0.5 0.5))"
+
+
+@unittest.skipUnless(HAVE_QGIS, "QGIS not available")
+class ProcessingIntegration(unittest.TestCase):
+    def setUp(self):
+        from qgis.core import QgsProject
+        QgsProject.instance().clear()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        from vector_forge.core.logdb import LogDB
+        self.db = LogDB(os.path.join(self.tmp.name, "data"))
+        self.a = _layer("Parcels A", "EPSG:4326", ["id:integer", "Name:string(30)"],
+                        [(SQ, [1, "one"]), (SQ2, [2, "two"])])
+        self.b = _layer("parcels b", "EPSG:3857", ["ID:integer", "name:string(30)", "x:double"],
+                        [("POLYGON((0 0, 1000 0, 1000 1000, 0 1000, 0 0))", [9, "nine", 1.5])])
+
+    def tearDown(self):
+        from qgis.core import QgsProject
+        QgsProject.instance().clear()
+        self.tmp.cleanup()
+
+    def out(self, name):
+        return os.path.join(self.tmp.name, name)
+
+    def _check_merge(self, path, names):
+        from qgis.core import QgsVectorLayer
+        res = QgsVectorLayer(path, "res", "ogr")
+        self.assertTrue(res.isValid())
+        self.assertEqual(res.featureCount(), 3)
+        flds = [f for f in res.fields().names() if f != "fid"]
+        self.assertEqual(flds, names)
+        self.assertEqual(res.crs().authid(), "EPSG:4326")
+        vals = sorted(str(f["pk"]) for f in res.getFeatures())
+        self.assertEqual(vals, ["1", "2", "9"])
+
+    def test_merge_sync(self):
+        from vector_forge.core import mapper
+        from vector_forge.core.processor import MergeJob, run_steps_sync
+        rows = mapper.build_rows(self.a.fields().names(), self.b.fields().names())
+        rows[0].output_name = "pk"
+        out = self.out("merged.gpkg")
+        job = MergeJob(self.a, self.b, rows, out, temp_path_factory=self.db.temp_path)
+        v = job.validate()
+        self.assertTrue(v.ok, v.errors)
+        self.assertTrue(any("reprojected" in w for w in v.warnings))
+        run_steps_sync(job.steps())
+        self._check_merge(out, ["pk", "Name"])
+
+    def test_merge_async_pipeline_keep_fields(self):
+        from qgis.PyQt.QtCore import QEventLoop, QTimer
+        from vector_forge.core import mapper
+        from vector_forge.core.processor import MergeJob
+        from vector_forge.core.worker import ProcessingPipeline
+        rows = mapper.build_rows(self.a.fields().names(), self.b.fields().names())
+        rows[0].output_name = "pk"
+        out = self.out("merged_async.gpkg")
+        job = MergeJob(self.a, self.b, rows, out, keep_source_fields=True,
+                       temp_path_factory=self.db.temp_path)
+        pipe = ProcessingPipeline(job.steps())
+        loop = QEventLoop()
+        done = {}
+        progress = []
+        pipe.progress.connect(lambda p, m: progress.append(p))
+        pipe.finished.connect(lambda ok, r, e: (done.update(ok=ok, err=e), loop.quit()))
+        QTimer.singleShot(60000, loop.quit)
+        pipe.start()
+        loop.exec()
+        self.assertTrue(done.get("ok"), done.get("err"))
+        self.assertTrue(progress)
+        self._check_merge(out, ["pk", "Name", "layer", "path"])
+
+    def test_sql_preview_and_export(self):
+        from vector_forge.core.processor import (build_virtual_layer, preview_job,
+                                                 run_steps_sync, sql_export_steps)
+
+        class FakeTask:
+            def isCanceled(self):
+                return False
+
+        vl = build_virtual_layer([("pa", self.a)],
+                                 'SELECT id, ST_Area(geometry) AS area, geometry FROM "pa" '
+                                 'WHERE id > 1')
+        data = preview_job(vl, 10)(FakeTask())
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["fields"][:2], ["id", "area"])
+        out = self.out("sql.geojson")
+        run_steps_sync(sql_export_steps(vl, out))
+        self.assertTrue(os.path.exists(out))
+
+    def test_sql_error(self):
+        from vector_forge.core.processor import JobError, build_virtual_layer
+        with self.assertRaises(JobError):
+            build_virtual_layer([("pa", self.a)], "SELECT nope FROM missing_table")
+
+    def test_transform_buffer_and_validation(self):
+        from qgis.core import QgsVectorLayer
+        from vector_forge.core.processor import JobError, run_steps_sync, transform_steps
+        out = self.out("buf.shp")
+        run_steps_sync(transform_steps("Buffer", self.a, out, {"distance": 0.1}))
+        self.assertEqual(QgsVectorLayer(out, "b", "ogr").featureCount(), 2)
+        with self.assertRaises(JobError):
+            transform_steps("Clip", self.a, self.out("c.gpkg"), {"overlay": self.a})
+        out2 = self.out("diss.gpkg")
+        run_steps_sync(transform_steps("Dissolve", self.a, out2, {"fields": []}))
+        self.assertEqual(QgsVectorLayer(out2, "d", "ogr").featureCount(), 1)
+
+    def test_dialog_smoke(self):
+        from vector_forge.ui.main_dialog import MainDialog
+        dlg = MainDialog(None, self.db)
+        self.assertEqual(dlg.mapping_tab.primary_cb.count(), 2)
+        dlg.mapping_tab.primary_cb.select_layer_id(self.a.id())
+        self.assertNotEqual(dlg.mapping_tab.primary_cb.current_layer_id(),
+                            dlg.mapping_tab.secondary_cb.current_layer_id())
+        rows = dlg.mapping_tab.rows()
+        self.assertEqual([(r.primary_field, r.secondary_field) for r in rows],
+                         [("id", "ID"), ("Name", "name")])
+        # project sync: new layer appears after the debounce timer
+        from qgis.PyQt.QtCore import QEventLoop, QTimer
+        _layer("third", "EPSG:4326", ["k:integer"], [(SQ, [1])])
+        loop = QEventLoop()
+        QTimer.singleShot(400, loop.quit)
+        loop.exec()
+        self.assertEqual(dlg.transform_tab.layer_cb.count(), 3)
+        self.assertEqual(dlg.sql_tab.layer_list.count(), 3)
+        # busy guard: a second start is ignored while the loader is up
+        dlg.loader_start("x")
+        self.assertTrue(dlg.is_busy())
+        dlg.run_steps([], "y", "noop", {})
+        dlg.loader_stop()
+        loop = QEventLoop()
+        QTimer.singleShot(600, loop.quit)
+        loop.exec()
+        self.assertFalse(dlg.is_busy())
+        self.assertEqual(self.db.recent_runs(), [])  # ignored run was never logged
+        dlg.cleanup()
+        dlg.deleteLater()
+
+    def _wait_idle(self, dlg, timeout_ms=60000):
+        from qgis.PyQt.QtCore import QEventLoop, QTimer
+        waited = 0
+        while (dlg.is_busy() or dlg.loader.isVisible()) and waited < timeout_ms:
+            loop = QEventLoop()
+            QTimer.singleShot(50, loop.quit)
+            loop.exec()
+            waited += 50
+        self.assertFalse(dlg.is_busy(), "dialog stayed busy")
+
+    def test_dialog_end_to_end(self):
+        from qgis.core import QgsProject
+        from vector_forge.ui.main_dialog import MainDialog
+        dlg = MainDialog(None, self.db)
+        dlg.show()
+        errors = []
+        dlg.show_error = lambda t, m, d=None: errors.append((t, m, d))
+        dlg.confirm_validation = lambda res, t: (errors.extend(res.errors) or res.ok)
+        mt = dlg.mapping_tab
+        mt.primary_cb.select_layer_id(self.a.id())
+        mt.output.edit.setText(self.out("ui_merge.gpkg"))
+        n_layers = len(QgsProject.instance().mapLayers())
+        mt.run_btn.click()
+        self.assertTrue(dlg.is_busy())
+        self.assertTrue(dlg.loader.isVisible())
+        mt.run_btn.click()  # double click while busy is ignored
+        self._wait_idle(dlg)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(QgsProject.instance().mapLayers()), n_layers + 1)  # added to map
+        runs = self.db.recent_runs()
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(runs[0][2:4], ("merge", "success"))
+
+        st = dlg.sql_tab
+        for i in range(st.layer_list.count()):
+            it = st.layer_list.item(i)
+            if it.data(256) == self.a.id():
+                from qgis.PyQt.QtCore import Qt
+                it.setCheckState(Qt.CheckState.Checked)
+        alias = st._aliases[self.a.id()]
+        st.editor.setPlainText(f'SELECT * FROM "{alias}"')
+        st.preview_btn.click()
+        self._wait_idle(dlg)
+        self.assertEqual(errors, [])
+        self.assertEqual(st.result_table.rowCount(), 2)
+        self.assertIn("2", st.count_lbl.text())
+
+        tt = dlg.transform_tab
+        tt.layer_cb.select_layer_id(self.a.id())
+        tt.op_cb.setCurrentText("Fix Geometries")
+        tt.output.edit.setText(self.out("fixed.geojson"))
+        dlg.add_to_map_chk.setChecked(False)
+        tt.run_btn.click()
+        self._wait_idle(dlg)
+        self.assertEqual(errors, [])
+        self.assertTrue(os.path.exists(self.out("fixed.geojson")))
+        dlg.cleanup()
+        dlg.deleteLater()
+
+
+if __name__ == "__main__":
+    unittest.main()

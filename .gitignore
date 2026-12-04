@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Build artifacts
+build/
+dist/
+*.zip
+
+# VectorForge runtime data (SQLite log db, temp outputs)
+vector_forge/data/
+test_output/
+tests/output/
+*.gpkg-wal
+*.gpkg-shm
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

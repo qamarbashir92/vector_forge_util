@@ -234,6 +234,30 @@ class ProcessingIntegration(unittest.TestCase):
         self.assertEqual(st.result_table.rowCount(), 2)
         self.assertIn("2", st.count_lbl.text())
 
+        # Two statements: whole editor is rejected, selected statement runs.
+        first = f'-- all\nSELECT * FROM "{alias}";'
+        second = f'SELECT id FROM "{alias}"\nWHERE id = 2;'
+        st.editor.setPlainText(first + "\n\n" + second)
+        st.preview_btn.click()
+        self._wait_idle(dlg)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("more than one statement", errors[0][1])
+        errors.clear()
+        from qgis.PyQt.QtGui import QTextCursor
+        cur = st.editor.textCursor()
+        start = st.editor.toPlainText().index(second)
+        cur.setPosition(start)
+        cur.setPosition(start + len(second), QTextCursor.MoveMode.KeepAnchor)
+        st.editor.setTextCursor(cur)
+        self.assertIn("selected", st.scope_lbl.text())
+        self.assertEqual(st.query_to_run(), second)
+        st.preview_btn.click()
+        self._wait_idle(dlg)
+        self.assertEqual(errors, [])
+        self.assertEqual(st.result_table.rowCount(), 1)
+        self.assertEqual(st.result_table.columnCount(), 1)
+        self.assertEqual(st.result_table.item(0, 0).text(), "2")
+
         tt = dlg.transform_tab
         tt.layer_cb.select_layer_id(self.a.id())
         tt.op_cb.setCurrentText("Fix Geometries")

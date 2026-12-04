@@ -1,5 +1,5 @@
-"""Pure-Python helpers for Spatial SQL (QGIS Virtual Layers / SpatiaLite)
-and QGIS expression formatting. No QGIS imports: unit-testable."""
+"""Pure-Python helpers for SQL on QGIS Virtual Layers (SpatiaLite dialect).
+No QGIS imports: unit-testable."""
 
 import re
 from typing import Dict, List, Sequence
@@ -46,9 +46,42 @@ def assign_aliases(layer_names: Sequence[str]) -> List[str]:
     return out
 
 
+def strip_comments(sql: str) -> str:
+    """Remove ``-- line`` and ``/* block */`` comments, ignoring comment
+    markers inside quoted strings/identifiers."""
+    out, i, n = [], 0, len(sql or "")
+    quote = None
+    while i < n:
+        ch = sql[i]
+        if quote:
+            out.append(ch)
+            if ch == quote:
+                if i + 1 < n and sql[i + 1] == quote:  # escaped '' or ""
+                    out.append(sql[i + 1])
+                    i += 1
+                else:
+                    quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+        elif sql.startswith("--", i):
+            j = sql.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        elif sql.startswith("/*", i):
+            j = sql.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            out.append(" ")
+            continue
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def strip_sql(sql: str) -> str:
-    """Trim whitespace and trailing semicolons."""
-    s = (sql or "").strip()
+    """Remove comments, surrounding whitespace and trailing semicolons."""
+    s = strip_comments(sql or "").strip()
     while s.endswith(";"):
         s = s[:-1].rstrip()
     return s
@@ -62,7 +95,8 @@ def validate_sql(sql: str) -> List[str]:
         errs.append("SQL query is empty.")
         return errs
     if ";" in s:
-        errs.append("Only a single SQL statement is allowed.")
+        errs.append("The editor contains more than one statement. "
+                    "Select the query you want to run and try again.")
     if _FORBIDDEN_SQL_RE.match(s):
         errs.append("Only SELECT / WITH queries are allowed.")
     elif not re.match(r"^\s*(select|with)\b", s, re.IGNORECASE):
@@ -105,62 +139,3 @@ def snippet(kind: str, a: str = "a", b: str = "b", geom: str = "geometry",
 
 SNIPPET_KINDS = ("ST_Intersects", "ST_Within", "ST_Buffer", "ST_Distance",
                  "ST_Area", "GROUP BY")
-
-FILTER_OPERATORS = ("=", "!=", "<", "<=", ">", ">=", "LIKE", "ILIKE",
-                    "IN", "IS NULL", "IS NOT NULL")
-
-
-def _parse_value(raw: str):
-    raw = raw.strip()
-    try:
-        if re.fullmatch(r"[-+]?\d+", raw):
-            return int(raw)
-        if re.fullmatch(r"[-+]?\d*\.\d+([eE][-+]?\d+)?", raw):
-            return float(raw)
-    except ValueError:
-        pass
-    return raw
-
-
-def build_filter(field: str, operator: str, value: str = "",
-                 table_alias: str = "") -> str:
-    """Build a WHERE-clause / QGIS expression fragment.
-
-    ``build_filter("name", "LIKE", "Main%")`` -> ``"name" LIKE 'Main%'``
-    ``build_filter("id", "IN", "1, 2,3")``    -> ``"id" IN (1, 2, 3)``
-    """
-    op = operator.upper().strip()
-    if op not in FILTER_OPERATORS:
-        raise ValueError(f"Unsupported operator '{operator}'")
-    col = quote_identifier(field)
-    if table_alias:
-        col = f"{table_alias}.{col}"
-    if op in ("IS NULL", "IS NOT NULL"):
-        return f"{col} {op}"
-    if op == "IN":
-        items = [quote_literal(_parse_value(v)) for v in value.split(",") if v.strip()]
-        if not items:
-            raise ValueError("IN operator needs at least one value")
-        return f"{col} IN ({', '.join(items)})"
-    if op in ("LIKE", "ILIKE"):
-        return f"{col} {op} {quote_literal(value)}"
-    return f"{col} {op} {quote_literal(_parse_value(value))}"
-
-
-def append_where(sql: str, condition: str) -> str:
-    """Append a condition to a simple query (adds WHERE or AND).
-
-    For complex queries (GROUP BY, ORDER BY, UNION ...) the query is wrapped
-    in a sub-select so the filter is always applied correctly.
-    """
-    s = strip_sql(sql)
-    if not s:
-        return s
-    low = s.lower()
-    complex_kw = (" group by ", " order by ", " union ", " limit ", " having ")
-    flat = " " + re.sub(r"\s+", " ", low) + " "
-    if any(k in flat for k in complex_kw):
-        return f"SELECT * FROM ({s}) AS _vf_filtered\nWHERE {condition}"
-    if re.search(r"\bwhere\b", low):
-        return f"{s}\n  AND {condition}"
-    return f"{s}\nWHERE {condition}"

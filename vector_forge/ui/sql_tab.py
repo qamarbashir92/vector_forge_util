@@ -1,16 +1,17 @@
-"""Tab 2 - Spatial SQL & Query Builder (QGIS Virtual Layers / SpatiaLite SQL)."""
+"""Tab 2 - SQL (QGIS Virtual Layers / SpatiaLite SQL).
+
+Preview and Run & Export execute the selected text if there is a selection,
+otherwise the whole editor content.
+"""
 
 import os
 
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtGui import QFontDatabase
+from qgis.PyQt.QtGui import QFontDatabase, QKeySequence
 from qgis.PyQt.QtWidgets import (
-    QComboBox,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QSpinBox,
@@ -20,6 +21,11 @@ from qgis.PyQt.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+try:  # Qt6 / QGIS 4
+    from qgis.PyQt.QtGui import QShortcut
+except ImportError:  # Qt5 / QGIS 3
+    from qgis.PyQt.QtWidgets import QShortcut
 
 from ..core import sql_helpers
 from ..core.processor import JobError, build_virtual_layer, preview_job, sql_export_steps
@@ -51,7 +57,6 @@ class SqlTab(QWidget):
         self.layer_list.itemDoubleClicked.connect(
             lambda it: self._insert(sql_helpers.quote_identifier(
                 self._aliases.get(it.data(ROLE_ID), ""))))
-        self.layer_list.checkedChanged.connect(self._refresh_filter_fields)
         ll.addWidget(self.layer_list, 1)
         split.addWidget(left)
 
@@ -73,23 +78,13 @@ class SqlTab(QWidget):
         self.editor.setPlainText(self.dlg.db.get_setting("sql_last", DEFAULT_SQL))
         self.editor.setPlaceholderText("SELECT * FROM my_layer WHERE ...")
         rl.addWidget(self.editor, 1)
-
-        fbox = QGroupBox("Filter helper (adds a WHERE condition)")
-        fl = QHBoxLayout(fbox)
-        self.f_layer = QComboBox()
-        self.f_layer.currentIndexChanged.connect(self._refresh_field_combo)
-        self.f_field = QComboBox()
-        self.f_op = QComboBox()
-        self.f_op.addItems(sql_helpers.FILTER_OPERATORS)
-        self.f_value = QLineEdit()
-        self.f_value.setPlaceholderText("value (comma separated for IN)")
-        add = QPushButton("Add WHERE")
-        add.clicked.connect(self._add_filter)
-        for w in (self.f_layer, self.f_field, self.f_op):
-            fl.addWidget(w)
-        fl.addWidget(self.f_value, 1)
-        fl.addWidget(add)
-        rl.addWidget(fbox)
+        self.scope_lbl = QLabel()
+        rl.addWidget(self.scope_lbl)
+        self.editor.selectionChanged.connect(self._update_scope)
+        self._update_scope()
+        for keys in ("Ctrl+Return", "Ctrl+Enter"):
+            sc = QShortcut(QKeySequence(keys), self.editor)
+            sc.activated.connect(self.preview)
         split.addWidget(right)
         split.setStretchFactor(1, 3)
         root.addWidget(split, 2)
@@ -97,6 +92,8 @@ class SqlTab(QWidget):
         # -------- preview
         pv = QHBoxLayout()
         self.preview_btn = QPushButton("Preview")
+        self.preview_btn.setToolTip("Run the selected text, or the whole query if nothing "
+                                    "is selected (Ctrl+Enter)")
         self.preview_btn.clicked.connect(self.preview)
         self.sample_spin = QSpinBox()
         self.sample_spin.setRange(1, 10000)
@@ -117,6 +114,8 @@ class SqlTab(QWidget):
         ex = QHBoxLayout()
         self.output = OutputPathWidget(self.dlg.db, "sql_output")
         self.run_btn = QPushButton("Run && Export")
+        self.run_btn.setToolTip("Run the selected text, or the whole query if nothing "
+                                "is selected, and save the result")
         self.run_btn.setMinimumHeight(30)
         self.run_btn.clicked.connect(self.run_export)
         ex.addWidget(self.output, 1)
@@ -134,24 +133,6 @@ class SqlTab(QWidget):
         return [(self._aliases[lyr.id()], lyr) for lyr in self.layer_list.checked_layers()
                 if lyr.id() in self._aliases]
 
-    def _refresh_filter_fields(self):
-        current = self.f_layer.currentData()
-        self.f_layer.blockSignals(True)
-        self.f_layer.clear()
-        for alias, lyr in self._sources():
-            self.f_layer.addItem(alias, lyr.id())
-        idx = self.f_layer.findData(current)
-        self.f_layer.setCurrentIndex(idx if idx >= 0 else 0)
-        self.f_layer.blockSignals(False)
-        self._refresh_field_combo()
-
-    def _refresh_field_combo(self):
-        from qgis.core import QgsProject
-        self.f_field.clear()
-        lyr = QgsProject.instance().mapLayer(self.f_layer.currentData() or "")
-        if lyr is not None:
-            self.f_field.addItems(lyr.fields().names())
-
     # ---------------------------------------------------------------- editor
     def _insert(self, text):
         self.editor.insertPlainText(text)
@@ -161,42 +142,41 @@ class SqlTab(QWidget):
         srcs = self._sources()
         a = srcs[0][0] if srcs else "layer_a"
         b = srcs[1][0] if len(srcs) > 1 else a
-        group = self.f_field.currentText() or "field"
-        text = sql_helpers.snippet(kind, a, b, group_field=group)
+        names = srcs[0][1].fields().names() if srcs else []
+        text = sql_helpers.snippet(kind, a, b, group_field=names[0] if names else "field")
         cur = self.editor.toPlainText().strip()
         if not cur or cur == DEFAULT_SQL.strip():
             self.editor.setPlainText(text)
         else:
-            self._insert("\n" + text)
+            self._insert("\n\n" + text)
 
-    def _add_filter(self):
-        field = self.f_field.currentText()
-        if not field:
-            self.dlg.notify("Tick a layer and choose a field first.", "Warning")
-            return
-        try:
-            cond = sql_helpers.build_filter(field, self.f_op.currentText(), self.f_value.text())
-        except ValueError as exc:
-            self.dlg.notify(str(exc), "Warning")
-            return
-        sql = self.editor.toPlainText()
-        if not sql_helpers.strip_sql(sql) or sql.strip() == DEFAULT_SQL.strip():
-            alias = sql_helpers.quote_identifier(self.f_layer.currentText())
-            sql = f"SELECT * FROM {alias}"
-        self.editor.setPlainText(sql_helpers.append_where(sql, cond))
+    def _update_scope(self):
+        if self.editor.textCursor().hasSelection():
+            self.scope_lbl.setText("<i>Will run: <b>selected text</b></i>")
+        else:
+            self.scope_lbl.setText("<i>Will run: <b>whole query</b> "
+                                   "(select text to run only part of it)</i>")
+
+    def query_to_run(self) -> str:
+        """Selected text if any, otherwise the whole editor content."""
+        cur = self.editor.textCursor()
+        if cur.hasSelection():
+            # QTextCursor.selectedText() uses U+2029 / U+2028 as line separators
+            return cur.selectedText().replace(" ", "\n").replace(" ", "\n")
+        return self.editor.toPlainText()
 
     # ------------------------------------------------------------------- run
-    def _make_vlayer(self, name="vf_sql_result"):
-        sql = self.editor.toPlainText()
-        self.dlg.db.set_setting("sql_last", sql)
+    def _make_vlayer(self, sql, name="vf_sql_result"):
+        self.dlg.db.set_setting("sql_last", self.editor.toPlainText())
         return build_virtual_layer(self._sources(), sql, name)
 
     def preview(self):
         if self.dlg.is_busy():
             return
+        sql = self.query_to_run()
         self.dlg.loader_start("Running SQL preview", "Preparing virtual layer...")
         try:
-            vl = self._make_vlayer()
+            vl = self._make_vlayer(sql)
         except JobError as exc:
             self.dlg.loader_stop()
             self.dlg.show_error("SQL Preview", str(exc))
@@ -208,7 +188,7 @@ class SqlTab(QWidget):
         self._vlayer = vl
         self.dlg.run_callable(
             preview_job(vl, self.sample_spin.value()), "Running SQL preview",
-            "sql_preview", {"sql": self.editor.toPlainText()},
+            "sql_preview", {"sql": sql},
             on_success=self._show_preview, keep_loader=True,
             on_finally=lambda: setattr(self, "_vlayer", None))
 
@@ -232,9 +212,10 @@ class SqlTab(QWidget):
             return
         out = self.output.path()
         name = os.path.splitext(os.path.basename(out))[0] or "sql_result"
+        sql = self.query_to_run()
         self.dlg.loader_start("Running SQL & export", "Preparing virtual layer...")
         try:
-            vl = self._make_vlayer(name)
+            vl = self._make_vlayer(sql, name)
             steps = sql_export_steps(vl, out)
         except JobError as exc:
             self.dlg.loader_stop()
@@ -252,6 +233,6 @@ class SqlTab(QWidget):
             self.dlg.handle_output(out, name)
 
         self.dlg.run_steps(steps, "Running SQL & export", "sql_export",
-                           {"sql": self.editor.toPlainText(), "output": out},
+                           {"sql": sql, "output": out},
                            on_success=_done, keep_loader=True,
                            on_finally=lambda: setattr(self, "_vlayer", None))

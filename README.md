@@ -9,7 +9,7 @@ python scripts/install_plugin.py --qgis 4
 VectorForge is a QGIS plugin that puts three vector workflows in one window:
 
 1. **Data Mapping & Merge**: map the fields of a 2nd layer onto a primary layer side by side, align both schemas, reproject the 2nd layer if needed, and merge them into one output file.
-2. **Spatial SQL & Query Builder**: write SpatiaLite SQL against project layers through QGIS Virtual Layers, preview the result, and export it.
+2. **SQL**: write SpatiaLite SQL against project layers through QGIS Virtual Layers, preview the result, and export it.
 3. **Data Transformation**: run the QGIS Processing tools Reproject, Buffer, Dissolve, Fix Geometries and Clip, or open QGIS's own tool dialog pre-filled with your inputs.
 
 It works with **QGIS 3.22+ (Qt5)** and **QGIS 4.x (Qt6)**. The plugin uses `qgis.PyQt` with fully scoped enums so the same code runs on both.
@@ -25,7 +25,7 @@ vector_forge_util/
 │   ├── icon.svg
 │   ├── core/                  # logic, no widgets
 │   │   ├── mapper.py          # field auto-matching, mapping validation, refactorfields mapping (pure Python)
-│   │   ├── sql_helpers.py     # SQL/expression quoting, snippets, filter builder (pure Python)
+│   │   ├── sql_helpers.py     # SQL quoting, comment stripping, validation, snippets (pure Python)
 │   │   ├── transforms.py      # operation → Processing algorithm table (pure Python)
 │   │   ├── paths.py           # output path / driver / lock checks (pure Python)
 │   │   ├── logdb.py           # SQLite log/settings/temp-file store (pure Python)
@@ -109,14 +109,14 @@ Before anything runs, validation checks for:
 - reserved names
 - output paths that are missing, unwritable, locked, or currently loaded in the project
 
-### Tab 2: Spatial SQL & Query
+### Tab 2: SQL
 
 - Tick layers in the list. Each layer appears as a SQL table under a safe alias such as `roads_2024`. Double-click a layer to insert its alias.
 - Quick-insert buttons add templates for `ST_Intersects`, `ST_Within`, `ST_Buffer`, `ST_Distance`, `ST_Area` and `GROUP BY`. The geometry column of a layer is named `geometry`.
-- The **Filter helper** builds a correctly quoted condition (`=`, `LIKE`, `IN`, `IS NULL`, …) and appends it to the query as `WHERE`/`AND`. For grouped or ordered queries, it wraps the query in a subquery instead.
+- **Run the whole query or a selection:** with nothing selected, Preview and Run & Export run the whole editor. If you select text (for example one of several queries), only the selection runs. A label under the editor shows which one will run. `Ctrl+Enter` runs Preview.
 - **Preview** counts the rows and shows a sample in a background task.
 - **Run & Export** writes the result to disk and can load it into the map.
-- Only single `SELECT`/`WITH` statements are allowed.
+- Each run must be a single `SELECT`/`WITH` statement. `--` and `/* */` comments are ignored. If the editor holds several statements, select the one you want to run.
 
 ### Tab 3: Data Transformation
 

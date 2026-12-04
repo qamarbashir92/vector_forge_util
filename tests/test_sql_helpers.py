@@ -61,34 +61,17 @@ class SnippetTests(unittest.TestCase):
             sh.snippet("ST_Nope")
 
 
-class FilterTests(unittest.TestCase):
-    def test_basic(self):
-        self.assertEqual(sh.build_filter("pop", ">", "1000"), '"pop" > 1000')
-        self.assertEqual(sh.build_filter("name", "=", "Main St"), "\"name\" = 'Main St'")
-        self.assertEqual(sh.build_filter("v", "<=", "2.5"), '"v" <= 2.5')
+class CommentTests(unittest.TestCase):
+    def test_strip_comments(self):
+        sql = "-- header\nSELECT '--not' AS a, \"x/*y\" /* c */ FROM t -- tail\n;"
+        self.assertEqual(sh.strip_sql(sql), "SELECT '--not' AS a, \"x/*y\"   FROM t")
+        self.assertEqual(sh.validate_sql(sql), [])
 
-    def test_like_keeps_string(self):
-        self.assertEqual(sh.build_filter("code", "LIKE", "12%"), "\"code\" LIKE '12%'")
+    def test_only_comments(self):
+        self.assertTrue(sh.validate_sql("-- nothing here\n/* x */"))
 
-    def test_in_and_null(self):
-        self.assertEqual(sh.build_filter("id", "IN", "1, 2,x"), "\"id\" IN (1, 2, 'x')")
-        self.assertEqual(sh.build_filter("id", "is null"), '"id" IS NULL')
-        self.assertEqual(sh.build_filter("id", "=", "1", "t1"), 't1."id" = 1')
-
-    def test_errors(self):
-        with self.assertRaises(ValueError):
-            sh.build_filter("a", "~", "1")
-        with self.assertRaises(ValueError):
-            sh.build_filter("a", "IN", " , ")
-
-    def test_append_where(self):
-        self.assertEqual(sh.append_where("SELECT * FROM a", "x = 1"),
-                         "SELECT * FROM a\nWHERE x = 1")
-        self.assertEqual(sh.append_where("SELECT * FROM a WHERE y = 2;", "x = 1"),
-                         "SELECT * FROM a WHERE y = 2\n  AND x = 1")
-        wrapped = sh.append_where("SELECT f, COUNT(*) FROM a GROUP BY f", "f = 1")
-        self.assertTrue(wrapped.startswith("SELECT * FROM (SELECT f"))
-        self.assertTrue(wrapped.endswith("WHERE f = 1"))
+    def test_escaped_quote(self):
+        self.assertEqual(sh.strip_comments("SELECT 'it''s -- ok'"), "SELECT 'it''s -- ok'")
 
 
 if __name__ == "__main__":

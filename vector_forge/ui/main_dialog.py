@@ -88,7 +88,7 @@ class MainDialog(QDialog):
         self.transform_tab = TransformTab(self)
         self.history_tab = HistoryTab(self)
         self.tabs.addTab(self.mapping_tab, "Data Mapping && Merge")
-        self.tabs.addTab(self.sql_tab, "Spatial SQL && Query")
+        self.tabs.addTab(self.sql_tab, "SQL")
         self.tabs.addTab(self.transform_tab, "Data Transformation")
         self.tabs.addTab(self.history_tab, "History && Log")
         self.tabs.currentChanged.connect(self._on_tab_changed)

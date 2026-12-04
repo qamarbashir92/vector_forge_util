@@ -43,18 +43,64 @@ def _check_output(output_path: str) -> List[str]:
 
 
 # --------------------------------------------------------------------- merge
+def crs_label(layer: Optional[QgsVectorLayer]) -> str:
+    """'EPSG:4326 - WGS 84' / 'No CRS' / 'No geometry (table)'."""
+    if layer is None:
+        return ""
+    if not layer.isSpatial():
+        return "No geometry (table)"
+    crs = layer.crs()
+    if not crs.isValid():
+        return "No CRS / unknown"
+    auth = crs.authid() or "Custom CRS"
+    desc = crs.description()
+    return f"{auth} - {desc}" if desc and desc != auth else auth
+
+
 class MergeJob:
-    """Align the 2nd layer's schema to the mapping, reproject if needed, merge."""
+    """Align the 2nd layer's schema to the mapping, check CRSs, merge.
+
+    If the CRSs differ the merge is refused unless ``reproject_secondary`` is
+    True, in which case the 2nd layer is reprojected to the primary CRS first.
+    """
 
     def __init__(self, primary: QgsVectorLayer, secondary: QgsVectorLayer,
                  rows: Sequence[mapper.MappingRow], output_path: str,
-                 keep_source_fields: bool = False, temp_path_factory=None):
+                 keep_source_fields: bool = False, temp_path_factory=None,
+                 reproject_secondary: bool = False):
         self.primary = primary
         self.secondary = secondary
         self.rows = list(rows)
         self.output_path = (output_path or "").strip()
         self.keep_source_fields = keep_source_fields
+        self.reproject_secondary = reproject_secondary
         self._tmp = temp_path_factory or _default_tmp
+
+    def crs_mismatch(self) -> bool:
+        """True if both layers are spatial and their CRSs differ."""
+        if self.primary is None or self.secondary is None:
+            return False
+        if not (self.primary.isSpatial() and self.secondary.isSpatial()):
+            return False
+        return self.primary.crs() != self.secondary.crs()
+
+    def crs_errors(self) -> List[str]:
+        """CRS problems that block the merge (independent of other checks)."""
+        errs = []
+        p, s = self.primary, self.secondary
+        if p is None or s is None or not (p.isSpatial() and s.isSpatial()):
+            return errs
+        if not p.crs().isValid():
+            errs.append(f"Primary layer '{p.name()}' has no valid CRS. "
+                        "Set its CRS in Layer Properties first.")
+        if not s.crs().isValid():
+            errs.append(f"2nd layer '{s.name()}' has no valid CRS. "
+                        "Set its CRS in Layer Properties first.")
+        if not errs and self.crs_mismatch() and not self.reproject_secondary:
+            errs.append(
+                f"CRS mismatch: primary is {crs_label(p)}, 2nd layer is {crs_label(s)}. "
+                "Tick 'Reproject 2nd layer to primary CRS' to merge.")
+        return errs
 
     def validate(self) -> mapper.ValidationResult:
         res = mapper.ValidationResult()
@@ -68,8 +114,7 @@ class MergeJob:
             res.errors.append(
                 "Layers have different geometry types and cannot be merged "
                 f"({self.primary.name()} vs {self.secondary.name()}).")
-        if self.primary.isSpatial() and not self.primary.crs().isValid():
-            res.errors.append("Primary layer has no valid CRS.")
+        res.errors += self.crs_errors()
         res.errors += _check_output(self.output_path)
         ext = os.path.splitext(self.output_path)[1]
         m = mapper.validate_mapping(
@@ -77,16 +122,17 @@ class MergeJob:
             drop_tracking_fields=not self.keep_source_fields)
         res.errors += m.errors
         res.warnings += m.warnings
-        if self.primary.isSpatial() and self.primary.crs() != self.secondary.crs():
-            res.warnings.append(
-                f"2nd layer will be reprojected from {self.secondary.crs().authid()} "
-                f"to {self.primary.crs().authid()}.")
         return res
 
     def needs_reprojection(self) -> bool:
-        return self.primary.isSpatial() and self.primary.crs() != self.secondary.crs()
+        return self.crs_mismatch() and self.reproject_secondary
 
     def steps(self) -> List[Step]:
+        """Processing steps for the merge. Always re-validates first, so a
+        merge can never start with invalid inputs or mismatched CRSs."""
+        res = self.validate()
+        if res.errors:
+            raise JobError("Cannot merge:\n• " + "\n• ".join(res.errors))
         defs = field_definitions(self.primary)
         p_map = mapper.build_refactor_mapping(self.rows, defs, "primary")
         s_map = mapper.build_refactor_mapping(self.rows, defs, "secondary")

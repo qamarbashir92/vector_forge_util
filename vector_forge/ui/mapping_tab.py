@@ -21,7 +21,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from ..core import mapper
-from ..core.processor import MergeJob
+from ..core.processor import MergeJob, crs_label
 from .widgets import ROLE_ID, LayerComboBox, OutputPathWidget
 
 COL_PRIMARY, COL_SECOND, COL_OUTPUT, COL_INCLUDE = range(4)
@@ -48,8 +48,34 @@ class MappingTab(QWidget):
         row2 = QHBoxLayout()
         row2.addWidget(self.secondary_cb, 1)
         row2.addWidget(swap)
-        form.addRow("Primary Layer:", self.primary_cb)
-        form.addRow("2nd Layer:", row2)
+
+        self.primary_crs_lbl = self._crs_label()
+        self.secondary_crs_lbl = self._crs_label()
+        col1 = QVBoxLayout()
+        col1.setSpacing(2)
+        col1.addWidget(self.primary_cb)
+        col1.addWidget(self.primary_crs_lbl)
+        col2 = QVBoxLayout()
+        col2.setSpacing(2)
+        col2.addLayout(row2)
+        col2.addWidget(self.secondary_crs_lbl)
+        form.addRow("Primary Layer:", col1)
+        form.addRow("2nd Layer:", col2)
+
+        # CRS check: status and reproject option on a single line
+        crs_row = QHBoxLayout()
+        crs_row.setContentsMargins(0, 0, 0, 0)
+        self.crs_status_lbl = QLabel("")
+        crs_row.addWidget(self.crs_status_lbl)
+        crs_row.addSpacing(16)
+        self.reproject_chk = QCheckBox("Reproject 2nd layer to primary CRS")
+        self.reproject_chk.setToolTip(
+            "The merge needs both layers in the same CRS. When ticked, the 2nd layer is "
+            "reprojected (native:reprojectlayer) to the primary layer's CRS before merging.")
+        self.reproject_chk.toggled.connect(lambda _c: self._update_info())
+        crs_row.addWidget(self.reproject_chk)
+        crs_row.addStretch(1)
+        form.addRow("CRS check:", crs_row)
         self.info_lbl = QLabel("")
         self.info_lbl.setWordWrap(True)
         form.addRow("", self.info_lbl)
@@ -94,6 +120,13 @@ class MappingTab(QWidget):
         self.primary_cb.layerChanged.connect(self._on_primary_changed)
         self.secondary_cb.layerChanged.connect(self._on_secondary_changed)
 
+    @staticmethod
+    def _crs_label():
+        lbl = QLabel("")
+        lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lbl.setStyleSheet("color: #9aa0a6; padding-left: 4px;")  # light grey
+        return lbl
+
     # ---------------------------------------------------------------- layers
     def set_layers(self, layers):
         p_changed = self.primary_cb.set_layers(layers)
@@ -137,10 +170,12 @@ class MappingTab(QWidget):
 
     def unwatch_layers(self):
         for lyr in self._watched:
-            try:
-                lyr.updatedFields.disconnect(self._on_fields_changed)
-            except (TypeError, RuntimeError):
-                pass
+            for sig, slot in ((lyr.updatedFields, self._on_fields_changed),
+                              (lyr.crsChanged, self._update_info)):
+                try:
+                    sig.disconnect(slot)
+                except (TypeError, RuntimeError):
+                    pass
         self._watched = []
 
     def _watch_layers(self):
@@ -149,6 +184,7 @@ class MappingTab(QWidget):
         for lyr in (self.primary_cb.current_layer(), self.secondary_cb.current_layer()):
             if lyr is not None and lyr not in self._watched:
                 lyr.updatedFields.connect(self._on_fields_changed)
+                lyr.crsChanged.connect(self._update_info)  # CRS labels stay current
                 self._watched.append(lyr)
 
     def _on_fields_changed(self):
@@ -156,16 +192,65 @@ class MappingTab(QWidget):
 
     def _update_info(self):
         p, s = self.primary_cb.current_layer(), self.secondary_cb.current_layer()
+        self.primary_crs_lbl.setText(self._layer_info(p))
+        self.secondary_crs_lbl.setText(self._layer_info(s))
         if not p or not s:
-            self.info_lbl.setText("<i>Add at least two vector layers to the project.</i>")
+            self._set_message("Add at least two vector layers to the project.")
+            self._set_status("", "#000")
+            self._set_reproject_enabled(False)
             return
-        txt = (f"Primary: {p.featureCount()} features, {p.crs().authid() or 'no CRS'} | "
-               f"2nd: {s.featureCount()} features, {s.crs().authid() or 'no CRS'}")
-        if p.isSpatial() and p.crs() != s.crs():
-            txt += "  → 2nd layer will be reprojected"
-        if p.id() == s.id():
-            txt = "<span style='color:#c00'>Primary and 2nd layer are the same layer.</span>"
-        self.info_lbl.setText(txt)
+        self._set_message("Primary and 2nd layer are the same layer."
+                          if p.id() == s.id() else "")
+
+        job = MergeJob(p, s, [], "", reproject_secondary=True)
+        invalid = job.crs_errors()  # with reprojection allowed only invalid CRSs remain
+        if invalid:
+            which = " and ".join(
+                n for n, lyr in (("primary", p), ("2nd layer", s)) if not lyr.crs().isValid())
+            self._set_status(f"✖ No valid CRS on {which}", "#d9534f", "\n".join(invalid))
+            self._set_reproject_enabled(False)
+        elif job.crs_mismatch():
+            self._set_reproject_enabled(True)
+            pair = f"{s.crs().authid() or 'custom'} → {p.crs().authid() or 'custom'}"
+            if self.reproject_chk.isChecked():
+                self._set_status(f"⚠ CRSs differ ({pair}), will reproject", "#d4932c")
+            else:
+                self._set_status(f"⚠ CRSs differ ({pair})", "#d9534f",
+                                 "Tick the option, or you'll be asked when merging.")
+        else:
+            self._set_reproject_enabled(False)
+            what = "no geometry" if not p.isSpatial() else (p.crs().authid() or "custom")
+            self._set_status(f"✔ Same CRS ({what})", "#5cb85c")
+
+    @staticmethod
+    def _layer_info(layer):
+        """'CRS: EPSG:4326 - WGS 84   ·   1,234 features' (shown under a dropdown)."""
+        if layer is None:
+            return ""
+        n = layer.featureCount()
+        count = f"{n:,} feature{'s' if n != 1 else ''}" if n >= 0 else "unknown count"
+        return f"CRS: {crs_label(layer)}   ·   {count}"
+
+    def _set_message(self, text):
+        """Problem line under the CRS check (hidden when there is nothing to say)."""
+        self.info_lbl.setText(f"<span style='color:#d9534f'>{text}</span>" if text else "")
+        self.info_lbl.setVisible(bool(text))
+
+    def _set_status(self, text, color, tooltip=""):
+        self.crs_status_lbl.setText(f"<span style='color:{color}'>{text}</span>")
+        self.crs_status_lbl.setToolTip(tooltip)
+
+    def _set_reproject_enabled(self, enabled):
+        self.reproject_chk.setEnabled(enabled)
+        self.reproject_chk.setVisible(enabled)  # only offered when the CRSs differ
+        if not enabled and self.reproject_chk.isChecked():
+            self.reproject_chk.blockSignals(True)
+            self.reproject_chk.setChecked(False)
+            self.reproject_chk.blockSignals(False)
+        p = self.primary_cb.current_layer()
+        target = p.crs().authid() if (p is not None and enabled) else ""
+        self.reproject_chk.setText("Reproject 2nd layer to primary CRS"
+                                   + (f" ({target})" if target else ""))
 
     # ----------------------------------------------------------------- table
     def _rebuild_rows(self, keep_edits: bool):
@@ -249,13 +334,30 @@ class MappingTab(QWidget):
         p, s = self.primary_cb.current_layer(), self.secondary_cb.current_layer()
         out = self.output.path()
         job = MergeJob(p, s, self.rows(), out, self.keep_src_chk.isChecked(),
-                       temp_path_factory=self.dlg.db.temp_path)
+                       temp_path_factory=self.dlg.db.temp_path,
+                       reproject_secondary=self.reproject_chk.isChecked())
+
+        # 1) CRS check: different CRSs are never merged silently.
+        if p is not None and s is not None and job.crs_mismatch() \
+                and not job.reproject_secondary and not MergeJob(
+                    p, s, [], "", reproject_secondary=True).crs_errors():
+            if not self.dlg.ask(
+                    "CRS mismatch",
+                    "The layers use different coordinate reference systems:\n\n"
+                    f"Primary:  {crs_label(p)}\n2nd layer:  {crs_label(s)}\n\n"
+                    "Reproject the 2nd layer to the primary CRS and continue?"):
+                self.dlg.notify("Merge cancelled: layers have different CRSs.", "Warning")
+                return
+            self.reproject_chk.setChecked(True)
+            job.reproject_secondary = True
+
+        # 2) Full validation (layers, CRS, geometry, mapping, output path).
         res = job.validate()
         if not self.dlg.confirm_validation(res, "Merge & Export"):
             return
         self.output.remember()
         try:
-            steps = job.steps()
+            steps = job.steps()  # re-validates; refuses to build an invalid merge
         except Exception as exc:  # noqa: BLE001
             self.dlg.show_error("Merge & Export", str(exc))
             return
@@ -263,5 +365,7 @@ class MappingTab(QWidget):
         self.dlg.run_steps(
             steps, "Merging layers", "merge",
             {"primary": p.name(), "secondary": s.name(), "output": out,
+             "primary_crs": p.crs().authid(), "secondary_crs": s.crs().authid(),
+             "reprojected": job.needs_reprojection(),
              "fields": [r.__dict__ for r in self.rows() if r.include]},
             on_success=lambda _r: self.dlg.handle_output(out, name))

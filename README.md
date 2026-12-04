@@ -92,18 +92,23 @@ Every action (Refresh, Merge & Export, Preview, Run & Export, opening and runnin
 
 ### Tab 1: Data Mapping & Merge
 
-1. Pick a **Primary Layer** and a **2nd Layer**. A second, distinct layer is picked automatically.
-2. The table lists every primary column next to a dropdown of 2nd-layer columns. Columns are auto-matched in this order: exact name, then case-insensitive, then a normalized match that ignores `_`, spaces and case. Matching runs again when either layer or its columns change.
-3. Edit **Output Field Name** and untick **Include** for columns you don't want. Choose `<None>` to fill a column with NULL for 2nd-layer features.
-4. Choose an output file (`.gpkg`, `.shp` or `.geojson`) and press **Merge & Export**.
+1. Pick a **Primary Layer** and a **2nd Layer**. A second, distinct layer is picked automatically. Under each dropdown, a light grey line shows the layer's **CRS** and **feature count** (for example `CRS: EPSG:4326 - WGS 84 · 1,234 features`). The labels update live if you change a layer's CRS.
+2. **CRS check.** A status line compares the two CRSs:
+   - ✔ **Same CRS**: the layers are merged directly.
+   - ⚠ **CRSs differ**: tick **Reproject 2nd layer to primary CRS (EPSG:xxxx)** to merge. If you press Merge without ticking it, VectorForge shows both CRSs and asks whether to reproject. **Yes** ticks the option and continues. **No** cancels the merge. Layers in different CRSs are never merged without your OK.
+   - ✖ **No valid CRS** on either layer: the merge is blocked until you set the CRS in *Layer Properties*.
+3. The table lists every primary column next to a dropdown of 2nd-layer columns. Columns are auto-matched in this order: exact name, then case-insensitive, then a normalized match that ignores `_`, spaces and case. Matching runs again when either layer or its columns change.
+4. Edit **Output Field Name** and untick **Include** for columns you don't want. Choose `<None>` to fill a column with NULL for 2nd-layer features.
+5. Choose an output file (`.gpkg`, `.shp` or `.geojson`) and press **Merge & Export**.
 
 The merge pipeline runs in a background thread:
-`native:refactorfields` (primary) → `native:refactorfields` (2nd, `NULL` for `<None>`) → `native:reprojectlayer` (only if the CRSs differ) → `native:mergevectorlayers` → `native:deletecolumn` (removes the `layer`/`path` tracking fields unless you choose to keep them).
+`native:refactorfields` (primary) → `native:refactorfields` (2nd, `NULL` for `<None>`) → `native:reprojectlayer` (only if the CRSs differ **and** you allowed it) → `native:mergevectorlayers` → `native:deletecolumn` (removes the `layer`/`path` tracking fields unless you choose to keep them).
 
-Before anything runs, validation checks for:
+**Validation always runs before a merge.** Pressing Merge runs the CRS check first, then a full validation. The pipeline builder (`MergeJob.steps()`) validates again and refuses to build an invalid merge, so a merge can't start with bad inputs even when called from scripts. Validation checks for:
 
 - empty, invalid or identical layers
 - different geometry types
+- a missing or invalid CRS, or different CRSs without reprojection allowed
 - duplicate or empty output names
 - Shapefile's 10-character field name limit
 - reserved names

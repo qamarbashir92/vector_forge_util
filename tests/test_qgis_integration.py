@@ -91,12 +91,54 @@ class ProcessingIntegration(unittest.TestCase):
         rows = mapper.build_rows(self.a.fields().names(), self.b.fields().names())
         rows[0].output_name = "pk"
         out = self.out("merged.gpkg")
-        job = MergeJob(self.a, self.b, rows, out, temp_path_factory=self.db.temp_path)
+        job = MergeJob(self.a, self.b, rows, out, temp_path_factory=self.db.temp_path,
+                       reproject_secondary=True)
         v = job.validate()
         self.assertTrue(v.ok, v.errors)
-        self.assertTrue(any("reprojected" in w for w in v.warnings))
+        self.assertTrue(job.needs_reprojection())
+        self.assertIn("Reproject 2nd layer", [s.label for s in job.steps()])
         run_steps_sync(job.steps())
         self._check_merge(out, ["pk", "Name"])
+
+    def test_merge_crs_mismatch_blocked_without_reprojection(self):
+        from vector_forge.core import mapper
+        from vector_forge.core.processor import JobError, MergeJob, crs_label
+        rows = mapper.build_rows(self.a.fields().names(), self.b.fields().names())
+        job = MergeJob(self.a, self.b, rows, self.out("x.gpkg"),
+                       temp_path_factory=self.db.temp_path)
+        self.assertTrue(job.crs_mismatch())
+        v = job.validate()
+        self.assertFalse(v.ok)
+        self.assertTrue(any("CRS mismatch" in e and "EPSG:3857" in e for e in v.errors))
+        with self.assertRaises(JobError):  # steps() refuses an unvalidated merge
+            job.steps()
+        self.assertTrue(crs_label(self.a).startswith("EPSG:4326 - WGS 84"))
+
+    def test_merge_same_crs_no_reprojection(self):
+        from vector_forge.core import mapper
+        from vector_forge.core.processor import MergeJob, run_steps_sync
+        c = _layer("parcels c", "EPSG:4326", ["id:integer", "Name:string(30)"],
+                   [(SQ, [7, "seven"])])
+        rows = mapper.build_rows(self.a.fields().names(), c.fields().names())
+        out = self.out("same.gpkg")
+        job = MergeJob(self.a, c, rows, out, temp_path_factory=self.db.temp_path)
+        self.assertFalse(job.crs_mismatch())
+        self.assertTrue(job.validate().ok)
+        steps = job.steps()
+        self.assertNotIn("Reproject 2nd layer", [s.label for s in steps])
+        run_steps_sync(steps)
+        from qgis.core import QgsVectorLayer
+        self.assertEqual(QgsVectorLayer(out, "s", "ogr").featureCount(), 3)
+
+    def test_invalid_crs_blocks_merge(self):
+        from qgis.core import QgsCoordinateReferenceSystem
+        from vector_forge.core import mapper
+        from vector_forge.core.processor import MergeJob
+        self.b.setCrs(QgsCoordinateReferenceSystem())
+        rows = mapper.build_rows(self.a.fields().names(), self.b.fields().names())
+        job = MergeJob(self.a, self.b, rows, self.out("y.gpkg"),
+                       temp_path_factory=self.db.temp_path, reproject_secondary=True)
+        self.assertTrue(any("no valid CRS" in e for e in job.validate().errors))
 
     def test_merge_async_pipeline_keep_fields(self):
         from qgis.PyQt.QtCore import QEventLoop, QTimer
@@ -107,7 +149,7 @@ class ProcessingIntegration(unittest.TestCase):
         rows[0].output_name = "pk"
         out = self.out("merged_async.gpkg")
         job = MergeJob(self.a, self.b, rows, out, keep_source_fields=True,
-                       temp_path_factory=self.db.temp_path)
+                       temp_path_factory=self.db.temp_path, reproject_secondary=True)
         pipe = ProcessingPipeline(job.steps())
         loop = QEventLoop()
         done = {}
@@ -153,6 +195,24 @@ class ProcessingIntegration(unittest.TestCase):
         for _name, alg_id in QUICK_TOOLS:
             self.assertIn(alg_id, ids)
         self.assertEqual(rank_tools("buffer", entries)[0].alg_id, "native:buffer")
+
+    def test_dialog_same_crs_status(self):
+        from vector_forge.ui.main_dialog import MainDialog
+        c = _layer("parcels c", "EPSG:4326", ["id:integer"], [(SQ, [7])])
+        dlg = MainDialog(None, self.db)
+        mt = dlg.mapping_tab
+        mt.primary_cb.select_layer_id(self.a.id())
+        mt.secondary_cb.select_layer_id(c.id())
+        self.assertIn("Same CRS", mt.crs_status_lbl.text())
+        self.assertFalse(mt.reproject_chk.isEnabled())
+        # changing a layer's CRS updates the labels live
+        from qgis.core import QgsCoordinateReferenceSystem
+        c.setCrs(QgsCoordinateReferenceSystem("EPSG:32633"))
+        self.assertIn("EPSG:32633", mt.secondary_crs_lbl.text())
+        self.assertIn("CRSs differ", mt.crs_status_lbl.text())
+        self.assertTrue(mt.reproject_chk.isEnabled())
+        dlg.cleanup()
+        dlg.deleteLater()
 
     def test_dialog_smoke(self):
         from vector_forge.ui.main_dialog import MainDialog
@@ -206,7 +266,28 @@ class ProcessingIntegration(unittest.TestCase):
         mt.primary_cb.select_layer_id(self.a.id())
         mt.output.edit.setText(self.out("ui_merge.gpkg"))
         n_layers = len(QgsProject.instance().mapLayers())
+
+        # CRS shown under each dropdown, mismatch flagged, option offered
+        self.assertIn("EPSG:4326", mt.primary_crs_lbl.text())
+        self.assertIn("EPSG:3857", mt.secondary_crs_lbl.text())
+        self.assertIn("CRSs differ", mt.crs_status_lbl.text())
+        self.assertTrue(mt.reproject_chk.isEnabled())
+        self.assertFalse(mt.reproject_chk.isChecked())
+        self.assertIn("EPSG:4326", mt.reproject_chk.text())
+
+        # user declines reprojection -> nothing runs
+        asked = []
+        dlg.ask = lambda t, m: asked.append(m) or False
         mt.run_btn.click()
+        self.assertEqual(len(asked), 1)
+        self.assertIn("EPSG:3857", asked[0])
+        self.assertFalse(dlg.is_busy())
+        self.assertEqual(self.db.recent_runs(), [])
+
+        # user accepts -> option gets ticked and the merge runs
+        dlg.ask = lambda t, m: asked.append(m) or True
+        mt.run_btn.click()
+        self.assertTrue(mt.reproject_chk.isChecked())
         self.assertTrue(dlg.is_busy())
         self.assertTrue(dlg.loader.isVisible())
         mt.run_btn.click()  # double click while busy is ignored

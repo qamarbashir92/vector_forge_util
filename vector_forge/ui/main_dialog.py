@@ -245,6 +245,11 @@ class MainDialog(QDialog):
             box.setDetailedText(detail)
         box.exec()
 
+    def ask(self, title, text) -> bool:
+        """Yes/No question; returns True for Yes."""
+        ans = QMessageBox.question(self, f"VectorForge — {title}", text)
+        return ans == QMessageBox.StandardButton.Yes
+
     def confirm_validation(self, res, title) -> bool:
         """Show errors (abort) or warnings (ask to continue)."""
         if res.errors:

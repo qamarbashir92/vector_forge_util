@@ -372,7 +372,7 @@ class ProcessingIntegration(unittest.TestCase):
         from qgis.core import QgsVectorLayer
         from qgis.PyQt.QtCore import QEventLoop, Qt, QTimer
         tt = dlg.transform_tab
-        dlg.tabs.setCurrentWidget(tt)
+        dlg.open_page("tools")
         self.assertGreater(tt.tool_cb.count(), 100)
         # typing filters the whole toolbox
         tt.tool_cb.lineEdit().setText("buffer")

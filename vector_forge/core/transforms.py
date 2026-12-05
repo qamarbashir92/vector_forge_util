@@ -9,7 +9,7 @@ builds ``ToolEntry`` objects from the processing registry.
 from dataclasses import dataclass, field
 from typing import Iterable, List, Optional, Sequence, Tuple
 
-# Shortcut buttons shown above the search box.
+# Default favourites (shortcut buttons above the search box).
 QUICK_TOOLS: Tuple[Tuple[str, str], ...] = (
     ("Reproject Layer", "native:reprojectlayer"),
     ("Buffer", "native:buffer"),
@@ -17,6 +17,19 @@ QUICK_TOOLS: Tuple[Tuple[str, str], ...] = (
     ("Fix Geometries", "native:fixgeometries"),
     ("Clip", "native:clip"),
 )
+
+
+
+def favourite_ids(saved) -> List[str]:
+    """Favourite tool ids from settings; the default quick tools when unset."""
+    if saved is None:
+        return [alg for _name, alg in QUICK_TOOLS]
+    out = []
+    for a in saved if isinstance(saved, (list, tuple)) else []:
+        if isinstance(a, str) and a and a not in out:
+            out.append(a)
+    return out
+
 
 # Processing parameter type names (QgsProcessingParameterDefinition.type()).
 VECTOR_PARAM_TYPES = frozenset({"source", "vector", "sink", "vectorDestination"})

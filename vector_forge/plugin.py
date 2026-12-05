@@ -39,9 +39,14 @@ class VectorForgePlugin:
 
     def unload(self):
         if self.dialog is not None:
-            self.dialog.cleanup()
-            self.dialog.close()
-            self.dialog.deleteLater()
+            # Never let a cleanup error stop the unload: the toolbar icon and
+            # menu entry below must always be removed, or reloading duplicates them.
+            for step in (self.dialog.cleanup, self.dialog.close, self.dialog.deleteLater):
+                try:
+                    step()
+                except Exception as exc:  # noqa: BLE001
+                    if self.db is not None:
+                        self.db.error(f"Unload: {step.__name__} failed: {exc}", "plugin")
             self.dialog = None
         if self.action is not None:
             self.iface.removePluginVectorMenu(MENU, self.action)

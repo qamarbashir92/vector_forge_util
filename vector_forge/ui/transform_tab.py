@@ -17,17 +17,21 @@ from qgis.PyQt.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from ..core.qgis_utils import toolbox_entries
-from ..core.transforms import QUICK_TOOLS, rank_tools
+from ..core.transforms import favourite_ids, rank_tools
 
 PLACEHOLDER = ("<div style='color:#666'><h3>Pick a QGIS vector tool</h3>"
                "Type in the search box above (for example <i>buffer</i>, <i>clip</i>, "
-               "<i>reproject</i>, <i>dissolve</i>, <i>join</i>) or use a quick tool button.<br>"
+               "<i>reproject</i>, <i>dissolve</i>, <i>join</i>) or use a favourite button.<br>"
+               "Press ☆ next to the search box to add the open tool to your favourites; "
+               "right-click a favourite to remove it.<br>"
                "The tool's QGIS window opens here. Fill in its inputs and press "
                "<b>Run</b>.</div>")
 
@@ -79,19 +83,19 @@ class TransformTab(QWidget):
         self.tool_cb.lineEdit().textEdited.connect(self._on_search)
         self.tool_cb.lineEdit().returnPressed.connect(self._on_return)
         row.addWidget(self.tool_cb, 1)
+        self.star_btn = QToolButton()
+        self.star_btn.setText("☆")
+        self.star_btn.setToolTip("Add the open tool to your favourites")
+        self.star_btn.setEnabled(False)
+        self.star_btn.clicked.connect(self.toggle_favourite)
+        row.addWidget(self.star_btn)
         self.count_lbl = QLabel()
         row.addWidget(self.count_lbl)
         root.addLayout(row)
 
-        quick = QHBoxLayout()
-        quick.addWidget(QLabel("Quick tools:"))
-        for name, alg_id in QUICK_TOOLS:
-            b = QPushButton(name)
-            b.setToolTip(alg_id)
-            b.clicked.connect(lambda _c=False, a=alg_id: self.open_tool(a))
-            quick.addWidget(b)
-        quick.addStretch(1)
-        root.addLayout(quick)
+        self.quick = QHBoxLayout()
+        root.addLayout(self.quick)
+        self._build_favourites()
 
         self.host = QWidget()
         self.host_layout = QVBoxLayout(self.host)
@@ -101,6 +105,68 @@ class TransformTab(QWidget):
         self.placeholder.setWordWrap(True)
         self.host_layout.addWidget(self.placeholder)
         root.addWidget(self.host, 1)
+
+    # ------------------------------------------------------------ favourites
+    def _favourites(self):
+        return favourite_ids(self.dlg.db.get_setting("favourite_tools", None))
+
+    def _build_favourites(self):
+        while self.quick.count():
+            it = self.quick.takeAt(0)
+            if it.widget() is not None:
+                it.widget().deleteLater()
+        self.quick.addWidget(QLabel("★ Favourites:"))
+        reg = QgsApplication.processingRegistry()
+        for alg_id in self._favourites():
+            alg = reg.algorithmById(alg_id)
+            if alg is None:
+                continue
+            b = QPushButton(alg.icon(), alg.displayName())
+            b.setToolTip(f"{alg_id}\nRight-click to remove from favourites")
+            b.clicked.connect(lambda _c=False, a=alg_id: self.open_tool(a))
+            b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            b.customContextMenuRequested.connect(
+                lambda _pos, a=alg_id, w=b: self._fav_menu(a, w))
+            self.quick.addWidget(b)
+        self.quick.addStretch(1)
+        self._update_star()
+
+    def _fav_menu(self, alg_id, widget):
+        menu = QMenu(widget)
+        for text, fn in (("Remove from favourites", lambda: self._set_favourite(alg_id, False)),
+                         ("Move left", lambda: self._move_favourite(alg_id, -1)),
+                         ("Move right", lambda: self._move_favourite(alg_id, 1))):
+            act = menu.addAction(text)
+            act.triggered.connect(lambda _c=False, f=fn: f())
+        menu.exec(widget.mapToGlobal(widget.rect().bottomLeft()))
+
+    def _set_favourite(self, alg_id, on):
+        favs = [a for a in self._favourites() if a != alg_id]
+        if on:
+            favs.append(alg_id)
+        self.dlg.db.set_setting("favourite_tools", favs)
+        self._build_favourites()
+
+    def _move_favourite(self, alg_id, d):
+        favs = self._favourites()
+        i = favs.index(alg_id) if alg_id in favs else -1
+        j = i + d
+        if i < 0 or not 0 <= j < len(favs):
+            return
+        favs[i], favs[j] = favs[j], favs[i]
+        self.dlg.db.set_setting("favourite_tools", favs)
+        self._build_favourites()
+
+    def toggle_favourite(self):
+        if self._tool_id:
+            self._set_favourite(self._tool_id, self._tool_id not in self._favourites())
+
+    def _update_star(self):
+        on = bool(self._tool_id) and self._tool_id in self._favourites()
+        self.star_btn.setEnabled(bool(self._tool_id))
+        self.star_btn.setText("★" if on else "☆")
+        self.star_btn.setToolTip("Remove from favourites" if on else
+                                 "Add the open tool to your favourites")
 
     # ------------------------------------------------------------- tool list
     def set_layers(self, _layers):
@@ -195,6 +261,7 @@ class TransformTab(QWidget):
                 tool.algorithmFinished.connect(
                     lambda ok, _res, t=tool: self._on_alg_finished(t, ok))
             self._tool, self._tool_id = tool, alg_id
+            self._update_star()
             idx = self.tool_cb.findData(alg_id)
             self.tool_cb.blockSignals(True)
             self.tool_cb.setCurrentIndex(idx)
@@ -240,6 +307,7 @@ class TransformTab(QWidget):
             self._end_run()
         self._close_tool()
         self.placeholder.show()
+        self._update_star()
         self.tool_cb.setCurrentIndex(-1)
         self.tool_cb.setEditText("")
 

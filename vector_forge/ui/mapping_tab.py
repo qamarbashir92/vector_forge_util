@@ -2,6 +2,7 @@
 
 import os
 
+from qgis.PyQt import sip
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
@@ -170,13 +171,28 @@ class MappingTab(QWidget):
 
     def unwatch_layers(self):
         for lyr in self._watched:
-            for sig, slot in ((lyr.updatedFields, self._on_fields_changed),
-                              (lyr.crsChanged, self._update_info)):
+            # Layers removed by QgsProject.clear() are already deleted: touching
+            # their signals would crash QGIS.
+            try:
+                if sip.isdeleted(lyr):
+                    continue
+                pairs = ((lyr.updatedFields, self._on_fields_changed),
+                         (lyr.crsChanged, self._update_info),
+                         (lyr.willBeDeleted, self._forget_layer))
+            except RuntimeError:  # deleted behind sip's back
+                continue
+            for sig, slot in pairs:
                 try:
                     sig.disconnect(slot)
                 except (TypeError, RuntimeError):
                     pass
         self._watched = []
+
+    def _forget_layer(self):
+        """A watched layer is about to be deleted: stop tracking it."""
+        sender = self.sender()
+        self._watched = [lyr for lyr in self._watched
+                         if not sip.isdeleted(lyr) and lyr is not sender]
 
     def _watch_layers(self):
         """Re-match automatically when either layer's columns change."""
@@ -185,6 +201,7 @@ class MappingTab(QWidget):
             if lyr is not None and lyr not in self._watched:
                 lyr.updatedFields.connect(self._on_fields_changed)
                 lyr.crsChanged.connect(self._update_info)  # CRS labels stay current
+                lyr.willBeDeleted.connect(self._forget_layer)
                 self._watched.append(lyr)
 
     def _on_fields_changed(self):

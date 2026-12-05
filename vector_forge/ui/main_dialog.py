@@ -1,38 +1,101 @@
-"""VectorForge single-window dialog: global top bar + tabs + loader overlay.
+"""VectorForge single-window dialog: top bar + sidebar of tools + loader overlay.
+
+Tool pages are listed in a grouped sidebar (``SECTIONS``) and created the
+first time they are opened.
 
 The dialog owns the "busy" state. Every user action goes through
 ``loader_start`` / ``run_steps`` / ``run_callable`` which show the animated
 loader overlay (blocking further clicks) until the work finishes.
 """
 
+import importlib
 import os
 from functools import partial
 
 from qgis.core import QgsApplication, QgsProject, QgsVectorLayer
-from qgis.PyQt.QtCore import Qt, QTimer
-from qgis.PyQt.QtGui import QIcon
+from qgis.PyQt.QtCore import QSize, Qt, QTimer
+from qgis.PyQt.QtGui import QFont, QIcon
 from qgis.PyQt.QtWidgets import (
     QApplication,
     QCheckBox,
     QDialog,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
-    QTabWidget,
+    QSplitter,
+    QStackedWidget,
+    QToolButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from ..core.logdb import LogDB
 from ..core.qgis_utils import message_level, project_vector_layers
 from ..core.worker import CallableTask, ProcessingPipeline
-from .history_tab import HistoryTab
 from .loader import LoaderOverlay
-from .mapping_tab import MappingTab
-from .sql_tab import SqlTab
-from .transform_tab import TransformTab
 
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+ROLE_KEY = Qt.ItemDataRole.UserRole
+
+# (section title, [(key, label, module, class, theme icon, keywords)])
+SECTIONS = (
+    ("MERGE & QUERY", (
+        ("mapping", "Mapping & Merge", "mapping_tab", "MappingTab",
+         "mActionMergeFeatures.svg", "merge append combine schema fields"),
+        ("sql", "SQL", "sql_tab", "SqlTab", "mIconVirtualLayer.svg",
+         "query select spatialite virtual"),
+        ("join", "Table Join", "join_page", "TableJoinPage", "mIconJoin.svg",
+         "attribute join csv excel table key lookup"),
+        ("spatial_join", "Spatial Join", "spatial_join_page", "SpatialJoinPage",
+         "mActionAddAllToOverview.svg", "location nearest within intersect count points"),
+    )),
+    ("QUALITY", (
+        ("health", "Health Check", "health_page", "HealthPage", "mIconWarning.svg",
+         "validate invalid fix geometry qa qc crs null empty"),
+        ("dupes", "Duplicates", "dupes_page", "DuplicatesPage", "mActionEditCopy.svg",
+         "duplicate same double remove"),
+        ("topology", "Topology", "topology_page", "TopologyPage",
+         "mActionNodeTool.svg", "gaps overlaps dangles undershoot"),
+        ("compare", "Compare Layers", "compare_page", "ComparePage",
+         "mActionShowSelectedLayers.svg", "diff change version update"),
+    )),
+    ("EDIT", (
+        ("attrs", "Attribute Editor", "attr_page", "AttributeEditorPage",
+         "mActionOpenTable.svg", "field rename type delete reorder area length calculate "
+         "fill null replace trim case id xy"),
+        ("simplify", "Simplify", "simplify_page", "SimplifyPage",
+         "mActionSimplify.svg", "generalize vertices reduce"),
+        ("coords", "Coords → Points", "coords_page", "CoordsPage",
+         "mActionCapturePoint.svg", "coordinates lat lon dms utm csv points"),
+    )),
+    ("EXPORT", (
+        ("export", "Batch Export", "export_page", "BatchExportPage",
+         "mActionFileSaveAs.svg", "save convert format geopackage shapefile kml csv"),
+        ("split", "Split by Attribute", "split_page", "SplitPage",
+         "mActionSplitFeatures.svg", "separate per value files"),
+    )),
+    ("ANALYZE", (
+        ("stats", "Statistics", "stats_page", "StatsPage", "mActionCalculateField.svg",
+         "summary group by sum mean count statistics"),
+    )),
+    ("AUTOMATE", (
+        ("workflows", "Workflows", "workflow_page", "WorkflowPage",
+         "processingModel.svg", "chain model recipe batch steps"),
+        ("tools", "Data Tools ★", "transform_tab", "TransformTab",
+         "processingAlgorithm.svg", "processing toolbox algorithm buffer clip"),
+    )),
+    ("", (
+        ("history", "History & Log", "history_tab", "HistoryTab",
+         "mIconHistory.svg", "log runs temp"),
+    )),
+)
+PAGE_INFO = {key: (label, mod, cls, icon, kw) for _t, items in SECTIONS
+             for key, label, mod, cls, icon, kw in items}
 
 
 class MainDialog(QDialog):
@@ -67,8 +130,17 @@ class MainDialog(QDialog):
 
     # ----------------------------------------------------------------- build
     def _build(self):
+        self._pages = {}      # key -> created page widget
+        self._layers = []
         root = QVBoxLayout(self)
         bar = QHBoxLayout()
+        self.side_btn = QToolButton()
+        self.side_btn.setText("☰")
+        self.side_btn.setToolTip("Show / hide the tool list")
+        self.side_btn.setCheckable(True)
+        self.side_btn.setChecked(True)
+        self.side_btn.toggled.connect(lambda on: self.sidebar.setVisible(on))
+        bar.addWidget(self.side_btn)
         self.refresh_btn = QPushButton(QgsApplication.getThemeIcon("mActionRefresh.svg"),
                                        "Refresh")
         self.refresh_btn.setToolTip("Reload vector layers from the QGIS Layers panel")
@@ -77,29 +149,142 @@ class MainDialog(QDialog):
         self.layer_count_lbl = QLabel()
         bar.addWidget(self.layer_count_lbl)
         bar.addStretch(1)
+        self.find_edit = QLineEdit()
+        self.find_edit.setPlaceholderText("🔍 Find tool...")
+        self.find_edit.setClearButtonEnabled(True)
+        self.find_edit.setMaximumWidth(220)
+        self.find_edit.textChanged.connect(self._filter_nav)
+        self.find_edit.returnPressed.connect(self._open_first_match)
+        bar.addWidget(self.find_edit)
         self.add_to_map_chk = QCheckBox("Add result to QGIS map")
         self.add_to_map_chk.setChecked(True)
         bar.addWidget(self.add_to_map_chk)
         root.addLayout(bar)
 
-        self.tabs = QTabWidget()
-        self.mapping_tab = MappingTab(self)
-        self.sql_tab = SqlTab(self)
-        self.transform_tab = TransformTab(self)
-        self.history_tab = HistoryTab(self)
-        self.tabs.addTab(self.mapping_tab, "Data Mapping && Merge")
-        self.tabs.addTab(self.sql_tab, "SQL")
-        self.tabs.addTab(self.transform_tab, "Data Tools")
-        self.tabs.addTab(self.history_tab, "History && Log")
-        self.tabs.currentChanged.connect(self._on_tab_changed)
-        root.addWidget(self.tabs, 1)
+        split = QSplitter(Qt.Orientation.Horizontal)
+        self.sidebar = QWidget()
+        side = QVBoxLayout(self.sidebar)
+        side.setContentsMargins(0, 0, 0, 0)
+        self.nav = QListWidget()
+        self.nav.setIconSize(QSize(16, 16))
+        self.nav.setMinimumWidth(170)
+        self.nav.setMaximumWidth(260)
+        self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.nav.setTextElideMode(Qt.TextElideMode.ElideRight)
+        bold = QFont()
+        bold.setBold(True)
+        bold.setPointSizeF(max(bold.pointSizeF() - 1, 7))
+        for title, items in SECTIONS:
+            if title:
+                head = QListWidgetItem(title)
+                head.setFlags(Qt.ItemFlag.NoItemFlags)
+                head.setFont(bold)
+                head.setForeground(Qt.GlobalColor.gray)
+                self.nav.addItem(head)
+            else:
+                sep = QListWidgetItem("")
+                sep.setFlags(Qt.ItemFlag.NoItemFlags)
+                sep.setSizeHint(QSize(10, 8))
+                self.nav.addItem(sep)
+            for key, label, _m, _c, icon, kw in items:
+                it = QListWidgetItem(QgsApplication.getThemeIcon(icon), label)
+                it.setData(ROLE_KEY, key)
+                it.setToolTip(kw)
+                self.nav.addItem(it)
+        self.nav.currentItemChanged.connect(self._on_nav)
+        side.addWidget(self.nav)
+        split.addWidget(self.sidebar)
+
+        self.stack = QStackedWidget()
+        split.addWidget(self.stack)
+        split.setStretchFactor(1, 1)
+        split.setSizes([190, 800])
+        root.addWidget(split, 1)
 
         self.status_lbl = QLabel("Ready.")
         root.addWidget(self.status_lbl)
+        last = self.db.get_setting("last_page", "mapping")
+        self.open_page(last if last in PAGE_INFO else "mapping")
 
-    def _on_tab_changed(self, idx):
-        if self.tabs.widget(idx) is self.history_tab:
-            self.history_tab.reload()
+    # ----------------------------------------------------------- navigation
+    def page(self, key, create=True):
+        """The page widget for ``key`` (created on first use)."""
+        if key in self._pages or not create:
+            return self._pages.get(key)
+        _label, mod, cls, _icon, _kw = PAGE_INFO[key]
+        module = importlib.import_module(f"{__package__}.{mod}")
+        widget = getattr(module, cls)(self)
+        self._pages[key] = widget
+        self.stack.addWidget(widget)
+        if hasattr(widget, "set_layers"):
+            widget.set_layers(self._layers)
+        return widget
+
+    def open_page(self, key):
+        for i in range(self.nav.count()):
+            it = self.nav.item(i)
+            if it.data(ROLE_KEY) == key:
+                self.nav.setCurrentItem(it)
+                return
+
+    def _on_nav(self, item, _prev=None):
+        key = item.data(ROLE_KEY) if item is not None else None
+        if not key:
+            return
+        try:
+            w = self.page(key)
+        except Exception as exc:  # noqa: BLE001
+            import traceback
+            self.show_error("Open tool", f"Could not open '{PAGE_INFO[key][0]}': {exc}",
+                            traceback.format_exc())
+            return
+        self.stack.setCurrentWidget(w)
+        self.db.set_setting("last_page", key)
+        if key == "history":
+            w.reload()
+
+    def _filter_nav(self, text):
+        q = text.strip().lower()
+        visible_in_section = False
+        head = None
+        for i in range(self.nav.count()):
+            it = self.nav.item(i)
+            key = it.data(ROLE_KEY)
+            if not key:
+                if head is not None:
+                    head.setHidden(bool(q) and not visible_in_section)
+                head, visible_in_section = it, False
+                continue
+            label, _m, _c, _i, kw = PAGE_INFO[key]
+            show = not q or all(w in (label + " " + kw).lower() for w in q.split())
+            it.setHidden(not show)
+            visible_in_section = visible_in_section or show
+        if head is not None:
+            head.setHidden(bool(q) and not visible_in_section)
+
+    def _open_first_match(self):
+        for i in range(self.nav.count()):
+            it = self.nav.item(i)
+            if it.data(ROLE_KEY) and not it.isHidden():
+                self.nav.setCurrentItem(it)
+                return
+
+    # compatibility with code that addressed the old tabs directly
+    @property
+    def mapping_tab(self):
+        return self.page("mapping")
+
+    @property
+    def sql_tab(self):
+        return self.page("sql")
+
+    @property
+    def transform_tab(self):
+        return self.page("tools")
+
+    @property
+    def history_tab(self):
+        return self.page("history")
 
     # ---------------------------------------------------------------- layers
     def _schedule_sync(self, *_):
@@ -112,8 +297,10 @@ class MainDialog(QDialog):
             self.loader_start("Refreshing layers", "Reading the QGIS Layers panel...")
         try:
             layers = project_vector_layers()
-            for tab in (self.mapping_tab, self.sql_tab, self.transform_tab):
-                tab.set_layers(layers)
+            self._layers = layers
+            for w in list(self._pages.values()):
+                if hasattr(w, "set_layers"):
+                    w.set_layers(layers)
             self.layer_count_lbl.setText(f"{len(layers)} vector layer(s) in project")
         except Exception as exc:  # noqa: BLE001
             self.db.error(f"Refresh failed: {exc}", "ui")
@@ -207,17 +394,20 @@ class MainDialog(QDialog):
             finally:
                 if on_finally:
                     on_finally()
-                if self.tabs.currentWidget() is self.history_tab:
-                    self.history_tab.reload()
+                hist = self._pages.get("history")
+                if hist is not None and self.stack.currentWidget() is hist:
+                    hist.reload()
 
         self.loader_stop(_after)
 
     # ---------------------------------------------------------------- output
-    def handle_output(self, path, name):
+    def handle_output(self, path, name, force=False, uri=None):
+        """Log the written file and (optionally) add it to the map. ``force``
+        adds it even when 'Add result to QGIS map' is off (temporary files)."""
         name = name or os.path.splitext(os.path.basename(path))[0]
         self.db.info(f"Wrote {path}", "output")
-        if self.add_to_map_chk.isChecked():
-            lyr = QgsVectorLayer(path, name, "ogr")
+        if force or self.add_to_map_chk.isChecked():
+            lyr = QgsVectorLayer(uri or path, name, "ogr")
             if lyr.isValid():
                 QgsProject.instance().addMapLayer(lyr)
                 self.notify(f"Saved and added to map: {path}", "Success")
@@ -280,8 +470,14 @@ class MainDialog(QDialog):
                 sig.disconnect(self._schedule_sync)
             except (TypeError, RuntimeError):
                 pass
-        self.mapping_tab.unwatch_layers()
-        self.transform_tab.cleanup()
+        for key, w in list(self._pages.items()):
+            try:
+                if key == "mapping":
+                    w.unwatch_layers()
+                elif hasattr(w, "cleanup"):
+                    w.cleanup()
+            except Exception:  # noqa: BLE001
+                pass
         if self._job is not None:
             self._job.cancel()
         self.db.info("Dialog closed", "ui")

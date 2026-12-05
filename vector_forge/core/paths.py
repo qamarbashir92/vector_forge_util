@@ -44,17 +44,20 @@ def is_file_locked(path: str) -> bool:
         return True
 
 
-def validate_output_path(path: str, open_sources: Optional[list] = None) -> Optional[str]:
+def validate_output_path(path: str, open_sources: Optional[list] = None,
+                         drivers: Optional[dict] = None) -> Optional[str]:
     """Return an error message or None if ``path`` is usable for writing.
 
     ``open_sources`` - list of file paths currently loaded in the QGIS project;
     overwriting those would fail or corrupt the open layer.
+    ``drivers`` - allowed ``{extension: driver}`` (default: ``DRIVERS``).
     """
     if not path or not path.strip():
         return "Output path is empty."
     path = path.strip()
-    if not driver_for_path(path):
-        return "Output must end with .gpkg, .shp or .geojson."
+    allowed = drivers or DRIVERS
+    if os.path.splitext(path)[1].lower() not in allowed:
+        return "Output must end with " + _ext_list(allowed) + "."
     folder = os.path.dirname(os.path.abspath(path))
     if not os.path.isdir(folder):
         return f"Output folder does not exist: {folder}"
@@ -73,6 +76,43 @@ def validate_output_path(path: str, open_sources: Optional[list] = None) -> Opti
         if is_file_locked(c):
             return f"File is locked by another program: {c}"
     return None
+
+
+def _ext_list(drivers: dict) -> str:
+    exts = list(drivers)
+    return exts[0] if len(exts) == 1 else ", ".join(exts[:-1]) + " or " + exts[-1]
+
+
+def safe_file_name(text: str, fallback: str = "layer", max_len: int = 80) -> str:
+    """Make ``text`` usable as a file / table name on every OS."""
+    out = []
+    for ch in str(text if text is not None else ""):
+        if ch.isalnum() or ch in "-_.":
+            out.append(ch)
+        elif ch in " /\\:":
+            out.append("_")
+    name = "".join(out).strip("._")
+    while "__" in name:
+        name = name.replace("__", "_")
+    if not name:
+        name = fallback
+    reserved = name.upper() in {"CON", "PRN", "AUX", "NUL"}
+    numbered = len(name) == 4 and name[:3].upper() in ("COM", "LPT") and name[3].isdigit()
+    if reserved or numbered:
+        name = "_" + name
+    return name[:max_len]
+
+
+def unique_path(path: str, taken: Optional[set] = None) -> str:
+    """``path`` or ``path_2``, ``path_3``... so names in one batch never clash."""
+    taken = taken if taken is not None else set()
+    base, ext = os.path.splitext(path)
+    cand, i = path, 2
+    while os.path.normcase(cand) in taken:
+        cand = f"{base}_{i}{ext}"
+        i += 1
+    taken.add(os.path.normcase(cand))
+    return cand
 
 
 def source_file_path(source: str) -> str:

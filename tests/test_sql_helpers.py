@@ -74,5 +74,26 @@ class CommentTests(unittest.TestCase):
         self.assertEqual(sh.strip_comments("SELECT 'it''s -- ok'"), "SELECT 'it''s -- ok'")
 
 
+class CommentToggleTests(unittest.TestCase):
+    def test_comment_keeps_indent_and_blanks(self):
+        self.assertEqual(sh.toggle_sql_comment(["SELECT *", "", "  FROM t"]),
+                         ["-- SELECT *", "", "--   FROM t"])
+        self.assertEqual(sh.toggle_sql_comment(["  a", "    b"]), ["  -- a", "  --   b"])
+
+    def test_uncomment(self):
+        self.assertEqual(sh.toggle_sql_comment(["-- SELECT *", "", "  --FROM t"]),
+                         ["SELECT *", "", "  FROM t"])
+
+    def test_mixed_lines_get_commented(self):
+        self.assertEqual(sh.toggle_sql_comment(["-- a", "b"]), ["-- -- a", "-- b"])
+
+    def test_blank_line(self):
+        self.assertEqual(sh.toggle_sql_comment([""]), ["-- "])
+
+    def test_keywords(self):
+        self.assertIn("SELECT", sh.SQL_KEYWORDS)
+        self.assertEqual(len(set(sh.SQL_KEYWORDS)), len(sh.SQL_KEYWORDS))
+
+
 if __name__ == "__main__":
     unittest.main()

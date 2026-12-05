@@ -199,6 +199,31 @@ class ProcessingIntegration(unittest.TestCase):
             self.assertNotIn(raster_id, ids)
         self.assertGreater(len(toolbox_entries(vector_only=False)), len(entries))
 
+    def test_sql_editor_tools(self):
+        from vector_forge.ui.main_dialog import MainDialog
+        dlg = MainDialog(None, self.db)
+        st = dlg.sql_tab
+        ed = st.editor
+        ed.setPlainText("SELECT 1\nFROM t")
+        self.assertIn("Ln", st.pos_lbl.text())
+        self.assertGreater(ed.line_number_width(), 0)
+        size = ed.font_size()
+        st.font_up_btn.click()
+        self.assertEqual(ed.font_size(), size + 1)
+        self.assertEqual(self.db.get_setting("sql_font_size"), str(size + 1))
+        st.font_down_btn.click()
+        self.assertEqual(ed.font_size(), size)
+        ed.selectAll()
+        ed.toggle_comment()
+        self.assertEqual(ed.toPlainText(), "-- SELECT 1\n-- FROM t")
+        ed.toggle_comment()
+        self.assertEqual(ed.toPlainText(), "SELECT 1\nFROM t")
+        st.clear_btn.click()
+        self.assertEqual(ed.toPlainText(), "")
+        ed.undo()
+        self.assertEqual(ed.toPlainText(), "SELECT 1\nFROM t")
+        dlg.close()
+
     def test_dialog_same_crs_status(self):
         from vector_forge.ui.main_dialog import MainDialog
         c = _layer("parcels c", "EPSG:4326", ["id:integer"], [(SQ, [7])])

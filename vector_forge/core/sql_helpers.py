@@ -139,3 +139,35 @@ def snippet(kind: str, a: str = "a", b: str = "b", geom: str = "geometry",
 
 SNIPPET_KINDS = ("ST_Intersects", "ST_Within", "ST_Buffer", "ST_Distance",
                  "ST_Area", "GROUP BY")
+
+
+# Words coloured as keywords in the SQL editor.
+SQL_KEYWORDS = (
+    "SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "NULL", "AS",
+    "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS", "ON", "USING",
+    "GROUP", "BY", "ORDER", "HAVING", "LIMIT", "OFFSET", "DISTINCT", "ALL",
+    "UNION", "INTERSECT", "EXCEPT", "WITH", "CASE", "WHEN", "THEN", "ELSE",
+    "END", "LIKE", "GLOB", "BETWEEN", "EXISTS", "ASC", "DESC", "CAST",
+    "TRUE", "FALSE", "RECURSIVE", "ESCAPE", "COLLATE", "NATURAL",
+)
+
+
+def toggle_sql_comment(lines):
+    """Comment out ``lines`` with ``-- `` or, if every non-blank line is already
+    commented, remove the comment marks. Indentation is kept."""
+    body = [ln for ln in lines if ln.strip()]
+    if body and all(ln.lstrip().startswith("--") for ln in body):
+        out = []
+        for ln in lines:
+            stripped = ln.lstrip()
+            if stripped.startswith("--"):
+                indent = ln[:len(ln) - len(stripped)]
+                rest = stripped[2:]
+                out.append(indent + (rest[1:] if rest.startswith(" ") else rest))
+            else:
+                out.append(ln)
+        return out
+    if not body:
+        return ["-- " + ln for ln in lines]
+    indent = min(len(ln) - len(ln.lstrip()) for ln in body)
+    return [ln[:indent] + "-- " + ln[indent:] if ln.strip() else ln for ln in lines]

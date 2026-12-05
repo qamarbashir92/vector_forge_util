@@ -1,5 +1,8 @@
 """Tab 2 - SQL (QGIS Virtual Layers / SpatiaLite SQL).
 
+The query editor has line numbers, SQL colours, font zoom, undo/redo,
+comment toggle, copy, clear and a Run (preview) button.
+
 Preview and Run & Export execute the selected text if there is a selection,
 otherwise the whole editor content.
 """
@@ -7,12 +10,13 @@ otherwise the whole editor content.
 import os
 
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtGui import QFontDatabase, QKeySequence
+from qgis.PyQt.QtGui import QKeySequence
 from qgis.PyQt.QtWidgets import (
+    QApplication,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QPlainTextEdit,
     QPushButton,
     QSpinBox,
     QSplitter,
@@ -29,6 +33,7 @@ except ImportError:  # Qt5 / QGIS 3
 
 from ..core import sql_helpers
 from ..core.processor import JobError, build_virtual_layer, preview_job, sql_export_steps
+from .code_editor import CodeEditor
 from .widgets import ROLE_ID, LayerCheckList, OutputPathWidget
 
 DEFAULT_SQL = "-- Tick layers on the left; they are available as tables by their alias.\n"
@@ -73,16 +78,28 @@ class SqlTab(QWidget):
         snip.addStretch(1)
         rl.addLayout(snip)
 
-        self.editor = QPlainTextEdit()
-        self.editor.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        rl.addLayout(self._build_editor_toolbar())
+        size = self.dlg.db.get_setting("sql_font_size", "")
+        self.editor = CodeEditor(font_size=int(size) if str(size).isdigit() else None)
         self.editor.setPlainText(self.dlg.db.get_setting("sql_last", DEFAULT_SQL))
         self.editor.setPlaceholderText("SELECT * FROM my_layer WHERE ...")
+        self.editor.fontSizeChanged.connect(self._on_font_size)
+        self.editor.cursorInfoChanged.connect(self._on_cursor_info)
+        self.editor.undoAvailable.connect(self.undo_btn.setEnabled)
+        self.editor.redoAvailable.connect(self.redo_btn.setEnabled)
         rl.addWidget(self.editor, 1)
+        status = QHBoxLayout()
         self.scope_lbl = QLabel()
-        rl.addWidget(self.scope_lbl)
+        self.pos_lbl = QLabel()
+        self.pos_lbl.setStyleSheet("color:#666")
+        status.addWidget(self.scope_lbl, 1)
+        status.addWidget(self.pos_lbl)
+        rl.addLayout(status)
         self.editor.selectionChanged.connect(self._update_scope)
         self._update_scope()
-        for keys in ("Ctrl+Return", "Ctrl+Enter"):
+        self._on_font_size(self.editor.font_size(), save=False)
+        self._on_cursor_info(1, 1, 0)
+        for keys in ("Ctrl+Return", "Ctrl+Enter", "F5"):
             sc = QShortcut(QKeySequence(keys), self.editor)
             sc.activated.connect(self.preview)
         split.addWidget(right)
@@ -91,16 +108,11 @@ class SqlTab(QWidget):
 
         # -------- preview
         pv = QHBoxLayout()
-        self.preview_btn = QPushButton("Preview")
-        self.preview_btn.setToolTip("Run the selected text, or the whole query if nothing "
-                                    "is selected (Ctrl+Enter)")
-        self.preview_btn.clicked.connect(self.preview)
         self.sample_spin = QSpinBox()
         self.sample_spin.setRange(1, 10000)
         self.sample_spin.setValue(50)
         self.count_lbl = QLabel("")
-        pv.addWidget(self.preview_btn)
-        pv.addWidget(QLabel("Sample rows:"))
+        pv.addWidget(QLabel("Preview sample rows:"))
         pv.addWidget(self.sample_spin)
         pv.addWidget(self.count_lbl, 1)
         root.addLayout(pv)
@@ -121,6 +133,68 @@ class SqlTab(QWidget):
         ex.addWidget(self.output, 1)
         ex.addWidget(self.run_btn)
         root.addLayout(ex)
+
+    def _build_editor_toolbar(self):
+        bar = QHBoxLayout()
+        bar.setSpacing(4)
+
+        def btn(text, tip, slot, width=None):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(slot)
+            if width:
+                b.setFixedWidth(width)
+            bar.addWidget(b)
+            return b
+
+        def sep():
+            line = QFrame()
+            line.setFrameShape(QFrame.Shape.VLine)
+            line.setFrameShadow(QFrame.Shadow.Sunken)
+            bar.addWidget(line)
+
+        self.preview_btn = btn("▶ Run", "Run the selected text, or the whole query if "
+                               "nothing is selected, and preview the result "
+                               "(Ctrl+Enter or F5)", self.preview)
+        self.preview_btn.setStyleSheet("QPushButton{font-weight:bold; color:#1a7f37}")
+        sep()
+        self.undo_btn = btn("↶", "Undo (Ctrl+Z)", lambda: self.editor.undo(), 30)
+        self.redo_btn = btn("↷", "Redo (Ctrl+Y)", lambda: self.editor.redo(), 30)
+        self.undo_btn.setEnabled(False)
+        self.redo_btn.setEnabled(False)
+        btn("--", "Comment / uncomment the current or selected lines (Ctrl+/)",
+            lambda: (self.editor.toggle_comment(), self.editor.setFocus()), 30)
+        btn("Copy", "Copy the whole query to the clipboard", self._copy_all)
+        self.clear_btn = btn("Clear", "Clear the editor (Ctrl+Z to undo)",
+                             lambda: self.editor.clear_text())
+        sep()
+        self.font_down_btn = btn("A−", "Smaller font (Ctrl+- or Ctrl+wheel)",
+                                 lambda: self.editor.zoom(-1), 34)
+        self.font_lbl = QLabel()
+        self.font_lbl.setMinimumWidth(34)
+        self.font_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        bar.addWidget(self.font_lbl)
+        self.font_up_btn = btn("A+", "Larger font (Ctrl++ or Ctrl+wheel)",
+                               lambda: self.editor.zoom(1), 34)
+        bar.addStretch(1)
+        return bar
+
+    def _on_font_size(self, size, save=True):
+        self.font_lbl.setText(f"{size} pt")
+        self.font_down_btn.setEnabled(size > 7)
+        self.font_up_btn.setEnabled(size < 32)
+        if save:
+            self.dlg.db.set_setting("sql_font_size", str(size))
+
+    def _on_cursor_info(self, line, col, selected):
+        text = f"Ln {line}, Col {col}"
+        if selected:
+            text += f"  ({selected} selected)"
+        self.pos_lbl.setText(text + f"  |  {self.editor.blockCount()} lines")
+
+    def _copy_all(self):
+        QApplication.clipboard().setText(self.editor.toPlainText())
+        self.dlg.notify("Query copied to the clipboard.", "Info")
 
     # ---------------------------------------------------------------- layers
     def set_layers(self, layers):

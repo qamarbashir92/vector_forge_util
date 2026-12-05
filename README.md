@@ -118,8 +118,16 @@ The merge pipeline runs in a background thread:
 
 - Tick layers in the list. Each layer appears as a SQL table under a safe alias such as `roads_2024`. Double-click a layer to insert its alias.
 - Quick-insert buttons add templates for `ST_Intersects`, `ST_Within`, `ST_Buffer`, `ST_Distance`, `ST_Area` and `GROUP BY`. The geometry column of a layer is named `geometry`.
-- **Run the whole query or a selection:** with nothing selected, Preview and Run & Export run the whole editor. If you select text (for example one of several queries), only the selection runs. A label under the editor shows which one will run. `Ctrl+Enter` runs Preview.
-- **Preview** counts the rows and shows a sample in a background task.
+- **Query editor:** line numbers, current-line highlight and SQL colours (keywords, functions, strings, comments). The toolbar above the editor has:
+  - **▶ Run** (`Ctrl+Enter` or `F5`): runs the query and previews the result.
+  - **↶ / ↷**: undo and redo.
+  - **--**: comments or uncomments the current or selected lines (`Ctrl+/`).
+  - **Copy**: copies the whole query to the clipboard.
+  - **Clear**: empties the editor. `Ctrl+Z` brings the text back.
+  - **A− / A+**: font size (also `Ctrl+-`, `Ctrl++` or `Ctrl`+mouse wheel). The size is remembered.
+  - `Tab` inserts 4 spaces and `Enter` keeps the indent of the line. The cursor line and column show under the editor.
+- **Run the whole query or a selection:** with nothing selected, Run and Run & Export run the whole editor. If you select text (for example one of several queries), only the selection runs. A label under the editor shows which one will run.
+- **Run (preview)** counts the rows and shows a sample in a background task.
 - **Run & Export** writes the result to disk and can load it into the map.
 - Each run must be a single `SELECT`/`WITH` statement. `--` and `/* */` comments are ignored. If the editor holds several statements, select the one you want to run.
 

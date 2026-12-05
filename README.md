@@ -10,7 +10,7 @@ VectorForge is a QGIS plugin that puts three vector workflows in one window:
 
 1. **Data Mapping & Merge**: map the fields of a 2nd layer onto a primary layer side by side, align both schemas, reproject the 2nd layer if needed, and merge them into one output file.
 2. **SQL**: write SpatiaLite SQL against project layers through QGIS Virtual Layers, preview the result, and export it.
-3. **Data Tools**: search the whole QGIS Processing Toolbox and use the chosen tool's own QGIS window, embedded in the plugin.
+3. **Data Tools**: search the vector tools of the QGIS Processing Toolbox and use the chosen tool's own QGIS window, embedded in the plugin.
 
 It works with **QGIS 3.22+ (Qt5)** and **QGIS 4.x (Qt6)**. The plugin uses `qgis.PyQt` with fully scoped enums so the same code runs on both.
 
@@ -125,9 +125,9 @@ The merge pipeline runs in a background thread:
 
 ### Tab 3: Data Tools
 
-This tab is a gateway to the whole **QGIS Processing Toolbox**. It includes QGIS native, GDAL and GRASS tools, plus tools from any providers that plugins add.
+This tab is a gateway to the **vector tools** of the **QGIS Processing Toolbox**. It includes QGIS native, GDAL and GRASS tools, plus tools from any providers that plugins add. Only tools that read or write vector layers are listed. Tools that use raster, mesh or point cloud data (for example Rasterize, Polygonize, Zonal statistics) and tools without any layer input or output are hidden.
 
-1. **Find a tool.** Type in the **Tool** search box. Matches come from every toolbox tool by name, id, group, provider or tag. Exact and prefix name matches are listed first. All the words you type must match, so `ring buffer` finds *Multi-ring buffer*. You can also open the dropdown to browse the full list, or use a **Quick tools** button (Reproject Layer, Buffer, Dissolve, Fix Geometries, Clip).
+1. **Find a tool.** Type in the **Tool** search box. Matches come from every vector tool by name, id, group, provider or tag. Exact and prefix name matches are listed first. All the words you type must match, so `ring buffer` finds *Multi-ring buffer*. You can also open the dropdown to browse the full list, or use a **Quick tools** button (Reproject Layer, Buffer, Dissolve, Fix Geometries, Clip).
 2. **Use the tool.** When you choose a tool, its own QGIS window opens **inside the plugin**. It's the same window as the Processing Toolbox, with Parameters, Log, Help, *Run as Batch Process* and the "Open output file after running" options. Fill in the inputs there and press **Run**.
 3. **Loader while it runs.** The VectorForge loader covers the window and shows the tool's progress. **Cancel** stops the tool if the tool supports cancelling. The run is recorded in History. If QGIS rejects the parameters, its warning appears and the loader clears.
 4. **Close.** QGIS's **Close** button removes the tool and shows the placeholder again. Picking another tool replaces the current one.

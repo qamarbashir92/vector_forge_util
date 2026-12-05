@@ -1,13 +1,15 @@
 """Tab 3 - Data Tools.
 
-A searchable dropdown over the whole QGIS Processing Toolbox. Picking a tool
+A searchable dropdown over the vector tools of the QGIS Processing Toolbox
+(raster, mesh and point cloud tools are left out). Picking a tool
 embeds that tool's own QGIS dialog (parameters, Run, Log, Help) inside this
 tab, so the user fills in the inputs and runs it there. While a tool runs,
 the plugin loader overlay is shown (progress + Cancel) and blocks repeat clicks.
 """
 
 from qgis.core import QgsApplication
-from qgis.PyQt.QtCore import QStringListModel, Qt, QTimer
+from qgis.PyQt.QtCore import QModelIndex, Qt, QTimer
+from qgis.PyQt.QtGui import QStandardItem, QStandardItemModel
 from qgis.PyQt.QtWidgets import (
     QApplication,
     QComboBox,
@@ -23,7 +25,7 @@ from qgis.PyQt.QtWidgets import (
 from ..core.qgis_utils import toolbox_entries
 from ..core.transforms import QUICK_TOOLS, rank_tools
 
-PLACEHOLDER = ("<div style='color:#666'><h3>Pick a QGIS tool</h3>"
+PLACEHOLDER = ("<div style='color:#666'><h3>Pick a QGIS vector tool</h3>"
                "Type in the search box above (for example <i>buffer</i>, <i>clip</i>, "
                "<i>reproject</i>, <i>dissolve</i>, <i>join</i>) or use a quick tool button.<br>"
                "The tool's QGIS window opens here. Fill in its inputs and press "
@@ -35,7 +37,8 @@ class TransformTab(QWidget):
         super().__init__(dlg)
         self.dlg = dlg
         self._entries = []
-        self._by_label = {}
+        self._icons = {}
+        self._by_id = {}
         self._tool = None       # embedded QGIS algorithm dialog
         self._tool_id = None
         self._run = None        # state of the running tool
@@ -62,16 +65,16 @@ class TransformTab(QWidget):
         self.tool_cb.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self.tool_cb.setMaxVisibleItems(20)
         self.tool_cb.lineEdit().setPlaceholderText(
-            "Search all Processing Toolbox tools (name, id, group or tag)...")
+            "Search vector tools (name, id, group or tag)...")
         self.tool_cb.lineEdit().setClearButtonEnabled(True)
         self.tool_cb.activated.connect(self._on_combo_activated)
 
-        self._cmodel = QStringListModel(self)
+        self._cmodel = QStandardItemModel(self)
         self.completer = QCompleter(self._cmodel, self)
         self.completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         self.completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion)
         self.completer.setMaxVisibleItems(15)
-        self.completer.activated.connect(self._on_completer_activated)
+        self.completer.activated[QModelIndex].connect(self._on_completer_activated)
         self.tool_cb.setCompleter(self.completer)
         self.tool_cb.lineEdit().textEdited.connect(self._on_search)
         self.tool_cb.lineEdit().returnPressed.connect(self._on_return)
@@ -106,31 +109,43 @@ class TransformTab(QWidget):
     def reload_tools(self):
         reg = QgsApplication.processingRegistry()
         self._entries = rank_tools("", toolbox_entries(), limit=100000)
-        self._by_label = {e.label: e.alg_id for e in self._entries}
+        self._by_id = {e.alg_id: e for e in self._entries}
+        self._icons = {}
         text = self.tool_cb.currentText()
         self.tool_cb.blockSignals(True)
         self.tool_cb.clear()
-        for e in self._entries:
+        for i, e in enumerate(self._entries):
             alg = reg.algorithmById(e.alg_id)
             if alg is not None:
-                self.tool_cb.addItem(alg.icon(), e.label, e.alg_id)
+                self._icons[e.alg_id] = alg.icon()
+                self.tool_cb.addItem(alg.icon(), e.name, e.alg_id)
             else:
-                self.tool_cb.addItem(e.label, e.alg_id)
+                self.tool_cb.addItem(e.name, e.alg_id)
+            self.tool_cb.setItemData(i, e.label, Qt.ItemDataRole.ToolTipRole)
         idx = self.tool_cb.findData(self._tool_id) if self._tool_id else -1
         self.tool_cb.setCurrentIndex(idx)
         if idx < 0:
-            self.tool_cb.setEditText(text if text in self._by_label else "")
+            names = {e.name for e in self._entries}
+            self.tool_cb.setEditText(text if text in names else "")
         self.tool_cb.blockSignals(False)
-        self.count_lbl.setText(f"{len(self._entries)} tools")
+        self.count_lbl.setText(f"{len(self._entries)} vector tools")
 
     def _on_search(self, text):
-        labels = [e.label for e in rank_tools(text, self._entries, limit=150)]
-        self._cmodel.setStringList(labels)
-        if text.strip() and labels:
+        matches = rank_tools(text, self._entries, limit=150)
+        self._cmodel.clear()
+        for e in matches:
+            item = QStandardItem(e.name)
+            icon = self._icons.get(e.alg_id)
+            if icon is not None:
+                item.setIcon(icon)
+            item.setToolTip(e.label)
+            item.setData(e.alg_id, Qt.ItemDataRole.UserRole)
+            self._cmodel.appendRow(item)
+        if text.strip() and matches:
             self.completer.complete()
 
-    def _on_completer_activated(self, label):
-        alg_id = self._by_label.get(label)
+    def _on_completer_activated(self, index):
+        alg_id = index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
         if alg_id:
             self.open_tool(alg_id)
 
@@ -141,10 +156,11 @@ class TransformTab(QWidget):
 
     def _on_return(self):
         text = self.tool_cb.currentText()
-        alg_id = self._by_label.get(text)
-        if alg_id is None:
-            best = rank_tools(text, self._entries, limit=1)
-            alg_id = best[0].alg_id if best else None
+        cur = self._by_id.get(self._tool_id)
+        if cur is not None and cur.name == text:
+            return  # the completer already opened this tool (names may repeat)
+        best = rank_tools(text, self._entries, limit=1)
+        alg_id = best[0].alg_id if best else None
         if alg_id:
             self.open_tool(alg_id)
 

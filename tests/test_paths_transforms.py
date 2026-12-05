@@ -91,5 +91,21 @@ class ToolSearchTests(unittest.TestCase):
         self.assertEqual(len(transforms.QUICK_TOOLS), 5)
 
 
+class VectorFilterTests(unittest.TestCase):
+    def test_vector_tools(self):
+        v = transforms.is_vector_tool
+        self.assertTrue(v([("source", None), ("distance", None), ("sink", None)]))  # buffer
+        self.assertTrue(v([("extent", None), ("sink", None)]))                       # create grid
+        self.assertTrue(v([("multilayer", 5), ("sink", None)]))                      # merge layers
+
+    def test_non_vector_tools(self):
+        v = transforms.is_vector_tool
+        self.assertFalse(v([("source", None), ("rasterDestination", None)]))  # rasterize
+        self.assertFalse(v([("raster", None), ("band", None), ("sink", None)]))  # polygonize
+        self.assertFalse(v([("multilayer", 3), ("rasterDestination", None)]))
+        self.assertFalse(v([("string", None), ("number", None)]))             # no layers
+        self.assertFalse(v([]))
+
+
 if __name__ == "__main__":
     unittest.main()

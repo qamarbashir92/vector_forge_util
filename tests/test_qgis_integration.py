@@ -195,6 +195,9 @@ class ProcessingIntegration(unittest.TestCase):
         for _name, alg_id in QUICK_TOOLS:
             self.assertIn(alg_id, ids)
         self.assertEqual(rank_tools("buffer", entries)[0].alg_id, "native:buffer")
+        for raster_id in ("native:zonalstatisticsfb", "gdal:rasterize", "gdal:polygonize"):
+            self.assertNotIn(raster_id, ids)
+        self.assertGreater(len(toolbox_entries(vector_only=False)), len(entries))
 
     def test_dialog_same_crs_status(self):
         from vector_forge.ui.main_dialog import MainDialog
@@ -342,15 +345,16 @@ class ProcessingIntegration(unittest.TestCase):
 
     def _run_embedded_tool(self, dlg, errors):
         from qgis.core import QgsVectorLayer
-        from qgis.PyQt.QtCore import QEventLoop, QTimer
+        from qgis.PyQt.QtCore import QEventLoop, Qt, QTimer
         tt = dlg.transform_tab
         dlg.tabs.setCurrentWidget(tt)
         self.assertGreater(tt.tool_cb.count(), 100)
         # typing filters the whole toolbox
         tt.tool_cb.lineEdit().setText("buffer")
         tt._on_search("buffer")
-        first = tt._cmodel.stringList()[0]
-        self.assertIn("[native:buffer]", first)
+        first = tt._cmodel.index(0, 0)
+        self.assertEqual(first.data(), "Buffer")     # tool name only, no provider
+        self.assertEqual(first.data(Qt.ItemDataRole.UserRole), "native:buffer")
         tt._on_completer_activated(first)            # choose it
         self._wait_idle(dlg)
         tool = tt.current_tool()

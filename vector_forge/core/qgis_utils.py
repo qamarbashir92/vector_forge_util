@@ -112,12 +112,35 @@ def _alg_flag(name: str):
     return getattr(QgsProcessingAlgorithm, "Flag" + name)
 
 
-def toolbox_entries():
-    """All Processing Toolbox algorithms as ``transforms.ToolEntry`` objects
-    (hidden and deprecated algorithms are skipped)."""
+def _enum_int(value):
+    """int() of a Qt5 int enum or a Qt6 Python enum."""
+    try:
+        return int(value)
+    except TypeError:
+        return int(getattr(value, "value", -2))
+
+
+def _param_signature(alg):
+    """``(type_name, layer_type)`` per parameter, for ``transforms.is_vector_tool``."""
+    sig = []
+    for p in alg.parameterDefinitions():
+        layer_type = None
+        if p.type() == "multilayer" and hasattr(p, "layerType"):
+            try:
+                layer_type = _enum_int(p.layerType())
+            except Exception:  # noqa: BLE001
+                layer_type = None
+        sig.append((p.type(), layer_type))
+    return sig
+
+
+def toolbox_entries(vector_only: bool = True):
+    """Processing Toolbox algorithms as ``transforms.ToolEntry`` objects
+    (hidden and deprecated algorithms are skipped). With ``vector_only``
+    only tools that work on vector data are returned."""
     from qgis.core import QgsApplication
 
-    from .transforms import ToolEntry
+    from .transforms import ToolEntry, is_vector_tool
 
     hidden = _alg_flag("HideFromToolbox")
     deprecated = _alg_flag("Deprecated")
@@ -125,6 +148,8 @@ def toolbox_entries():
     for alg in QgsApplication.processingRegistry().algorithms():
         flags = alg.flags()
         if flags & hidden or flags & deprecated:
+            continue
+        if vector_only and not is_vector_tool(_param_signature(alg)):
             continue
         prov = alg.provider()
         out.append(ToolEntry(

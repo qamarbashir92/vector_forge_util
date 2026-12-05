@@ -1,13 +1,13 @@
 """Processing Toolbox search index (pure Python, unit-testable).
 
-The Data Tools tab lets the user search every algorithm of the QGIS
+The Data Tools tab lets the user search the vector algorithms of the QGIS
 Processing Toolbox and opens the chosen tool's own QGIS dialog inside the
 plugin. This module ranks tools for a search string; the QGIS side only
 builds ``ToolEntry`` objects from the processing registry.
 """
 
 from dataclasses import dataclass, field
-from typing import Iterable, List, Sequence, Tuple
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 # Shortcut buttons shown above the search box.
 QUICK_TOOLS: Tuple[Tuple[str, str], ...] = (
@@ -17,6 +17,40 @@ QUICK_TOOLS: Tuple[Tuple[str, str], ...] = (
     ("Fix Geometries", "native:fixgeometries"),
     ("Clip", "native:clip"),
 )
+
+# Processing parameter type names (QgsProcessingParameterDefinition.type()).
+VECTOR_PARAM_TYPES = frozenset({"source", "vector", "sink", "vectorDestination"})
+NON_VECTOR_PARAM_TYPES = frozenset({
+    "raster", "rasterDestination", "band", "rastercalcexpression",
+    "mesh", "meshdatasetgroups", "meshdatasettime",
+    "pointcloud", "pointCloudDestination", "pointcloudattribute",
+    "vectortiledestination", "vectorTileDestination", "tindestination",
+    "alignrasterlayers", "rasteroptions",
+})
+# QgsProcessing.SourceType values used by "multilayer" parameters.
+VECTOR_LAYER_TYPES = frozenset({-1, 0, 1, 2, 5})   # any geometry, point, line, polygon, table
+NON_VECTOR_LAYER_TYPES = frozenset({3, 6, 8, 10})  # raster, mesh, point cloud, vector tile
+
+
+def is_vector_tool(params: Iterable[Tuple[str, Optional[int]]]) -> bool:
+    """True if an algorithm works on vector data only.
+
+    ``params`` holds ``(type_name, layer_type)`` per parameter; ``layer_type``
+    is the source type of a "multilayer" parameter, else ``None``. A tool must
+    read or write at least one vector layer and touch no raster, mesh or
+    point cloud data (so Rasterize, Polygonize, Zonal statistics are out)."""
+    has_vector = False
+    for type_name, layer_type in params:
+        if type_name in NON_VECTOR_PARAM_TYPES:
+            return False
+        if type_name in VECTOR_PARAM_TYPES:
+            has_vector = True
+        elif type_name == "multilayer":
+            if layer_type in NON_VECTOR_LAYER_TYPES:
+                return False
+            if layer_type in VECTOR_LAYER_TYPES:
+                has_vector = True
+    return has_vector
 
 
 @dataclass

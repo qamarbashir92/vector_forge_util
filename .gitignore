@@ -17,6 +17,7 @@ dist/
 vector_forge/data/
 test_output/
 tests/output/
+tests/manual/
 *.gpkg-wal
 *.gpkg-shm
 

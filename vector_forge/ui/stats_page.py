@@ -191,10 +191,7 @@ class StatsPage(ToolPage):
             lyr, path, QgsCoordinateTransformContext(), opts)
         err = res[0] if isinstance(res, tuple) else res
         no_error = getattr(QgsVectorFileWriter, "NoError", 0)
-        try:
-            from qgis.core import QgsVectorFileWriter as W
-            no_error = getattr(getattr(W, "WriterError", W), "NoError", no_error)
-        except Exception:  # noqa: BLE001
-            pass
+        W = QgsVectorFileWriter
+        no_error = getattr(getattr(W, "WriterError", W), "NoError", no_error)
         if err != no_error and err != 0:
             raise RuntimeError(res[1] if isinstance(res, tuple) and len(res) > 1 else str(err))

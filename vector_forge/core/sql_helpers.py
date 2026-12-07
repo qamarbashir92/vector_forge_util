@@ -105,31 +105,43 @@ def validate_sql(sql: str) -> List[str]:
 
 
 def add_limit(sql: str, limit: int) -> str:
-    """Wrap a query so at most ``limit`` rows are returned (for previews)."""
-    return f"SELECT * FROM ({strip_sql(sql)}) AS _vf_preview LIMIT {int(limit)}"
+    """Wrap a query so at most ``limit`` rows are returned (for previews).
+
+    ``sql`` is the user's own query from the SQL editor, already checked by
+    validate_sql() (single SELECT/WITH statement) and run only against the
+    user's layers in a local QGIS virtual layer. ``limit`` is forced to int.
+    """
+    return f"SELECT * FROM ({strip_sql(sql)}) AS _vf_preview LIMIT {int(limit)}"  # nosec B608
 
 
 def snippet(kind: str, a: str = "a", b: str = "b", geom: str = "geometry",
             distance: float = 100.0, group_field: str = "field") -> str:
-    """Return a ready-to-run SQL template for a quick-insert button."""
+    """Return a ready-to-run SQL template for a quick-insert button.
+
+    The text is inserted into the SQL editor for the user to review and edit;
+    it is never executed automatically. Every name goes through
+    quote_identifier() and ``distance`` is forced to a number, so the
+    string formatting below (flagged by Bandit B608) cannot inject SQL.
+    """
+    distance = float(distance)
     qa, qb, qg = quote_identifier(a), quote_identifier(b), quote_identifier(geom)
     qf = quote_identifier(group_field)
     templates: Dict[str, str] = {
         "ST_Intersects": (
-            f"SELECT t1.*\nFROM {qa} AS t1, {qb} AS t2\n"
+            f"SELECT t1.*\nFROM {qa} AS t1, {qb} AS t2\n"  # nosec B608
             f"WHERE ST_Intersects(t1.{qg}, t2.{qg})"),
         "ST_Within": (
-            f"SELECT t1.*\nFROM {qa} AS t1, {qb} AS t2\n"
+            f"SELECT t1.*\nFROM {qa} AS t1, {qb} AS t2\n"  # nosec B608
             f"WHERE ST_Within(t1.{qg}, t2.{qg})"),
         "ST_Buffer": (
-            f"SELECT *, ST_Buffer({qg}, {distance}) AS {quote_identifier('geom_buf')}\n"
+            f"SELECT *, ST_Buffer({qg}, {distance}) AS {quote_identifier('geom_buf')}\n"  # nosec B608
             f"FROM {qa}"),
         "ST_Distance": (
-            f"SELECT t1.*, ST_Distance(t1.{qg}, t2.{qg}) AS dist\n"
+            f"SELECT t1.*, ST_Distance(t1.{qg}, t2.{qg}) AS dist\n"  # nosec B608
             f"FROM {qa} AS t1, {qb} AS t2\nWHERE ST_Distance(t1.{qg}, t2.{qg}) < {distance}"),
-        "ST_Area": f"SELECT *, ST_Area({qg}) AS area\nFROM {qa}",
+        "ST_Area": f"SELECT *, ST_Area({qg}) AS area\nFROM {qa}",  # nosec B608
         "GROUP BY": (
-            f"SELECT {qf}, COUNT(*) AS cnt, ST_Union({qg}) AS {qg}\n"
+            f"SELECT {qf}, COUNT(*) AS cnt, ST_Union({qg}) AS {qg}\n"  # nosec B608
             f"FROM {qa}\nGROUP BY {qf}"),
     }
     if kind not in templates:

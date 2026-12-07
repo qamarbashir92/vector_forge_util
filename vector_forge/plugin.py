@@ -10,6 +10,7 @@ except ImportError:  # Qt5 / QGIS 3
     from qgis.PyQt.QtWidgets import QAction
 
 from .core.logdb import LogDB
+from .core.qgis_utils import log_ignored_error
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 MENU = "&VectorForge"
@@ -28,7 +29,7 @@ class VectorForgePlugin:
         try:
             self.db.cleanup_temp(max_age_s=24 * 3600)
         except Exception:  # noqa: BLE001
-            pass
+            log_ignored_error("Could not clean up old temporary files.")
         self.action = QAction(QIcon(os.path.join(PLUGIN_DIR, "icon.svg")),
                               "VectorForge", self.iface.mainWindow())
         self.action.setToolTip("VectorForge: mapping & merge, spatial SQL, transforms")

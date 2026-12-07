@@ -1,8 +1,11 @@
 """Small QGIS helpers that smooth over QGIS 3 (Qt5) / QGIS 4 (Qt6) differences."""
 
+import traceback
+
 from qgis.core import (
     Qgis,
     QgsFeatureRequest,
+    QgsMessageLog,
     QgsProject,
     QgsVectorLayer,
 )
@@ -101,6 +104,19 @@ def message_level(name: str):
     if enum is not None and hasattr(enum, name):
         return getattr(enum, name)
     return getattr(Qgis, name)
+
+
+def log_ignored_error(context: str) -> None:
+    """Record a non-fatal error in the QGIS log panel (VectorForge tab).
+
+    Call from an ``except`` block whose error should not stop the user's work.
+    """
+    try:
+        QgsMessageLog.logMessage(
+            f"{context}\n{traceback.format_exc()}", "VectorForge",
+            message_level("Info"))
+    except Exception:  # noqa: BLE001 - logging must never raise
+        return
 
 
 def _alg_flag(name: str):

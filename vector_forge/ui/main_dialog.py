@@ -34,7 +34,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from ..core.logdb import LogDB
-from ..core.qgis_utils import message_level, project_vector_layers
+from ..core.qgis_utils import log_ignored_error, message_level, project_vector_layers
 from ..core.worker import CallableTask, ProcessingPipeline
 from .loader import LoaderOverlay
 
@@ -376,7 +376,7 @@ class MainDialog(QDialog):
         try:
             self.db.finish_run(run_id, status, output, "" if ok else error)
         except Exception:  # noqa: BLE001
-            pass
+            log_ignored_error("Could not record the run in the history database.")
         self._job = None
 
         def _after():
@@ -477,7 +477,7 @@ class MainDialog(QDialog):
                 elif hasattr(w, "cleanup"):
                     w.cleanup()
             except Exception:  # noqa: BLE001
-                pass
+                log_ignored_error(f"Cleanup of the '{key}' page failed.")
         if self._job is not None:
             self._job.cancel()
         self.db.info("Dialog closed", "ui")

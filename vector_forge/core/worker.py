@@ -24,7 +24,7 @@ from qgis.core import (
 )
 from qgis.PyQt.QtCore import QObject, pyqtSignal
 
-from .qgis_utils import no_geometry_check_value
+from .qgis_utils import log_ignored_error, no_geometry_check_value
 
 ParamsT = Union[dict, Callable[[dict], dict]]
 
@@ -52,7 +52,7 @@ def make_context() -> QgsProcessingContext:
     try:
         ctx.setInvalidGeometryCheck(no_geometry_check_value())
     except Exception:  # noqa: BLE001
-        pass
+        log_ignored_error("Could not disable the invalid-geometry check.")
     return ctx
 
 

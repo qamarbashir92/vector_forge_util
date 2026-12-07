@@ -104,7 +104,9 @@ def geom_hash(g: QgsGeometry, tolerance: float = 0.0) -> Optional[bytes]:
         gg.normalize()
     except AttributeError:  # very old QGIS
         pass
-    return hashlib.md5(bytes(gg.asWkb())).digest()
+    # Fingerprint for duplicate detection only (not security): BLAKE2b is
+    # faster than MD5 and is not flagged as a weak security hash.
+    return hashlib.blake2b(bytes(gg.asWkb()), digest_size=16).digest()
 
 
 def geom_size(g: QgsGeometry) -> float:

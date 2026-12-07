@@ -24,7 +24,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from ..core.qgis_utils import toolbox_entries
+from ..core.qgis_utils import log_ignored_error, toolbox_entries
 from ..core.transforms import favourite_ids, rank_tools
 
 PLACEHOLDER = ("<div style='color:#666'><h3>Pick a QGIS vector tool</h3>"
@@ -372,7 +372,7 @@ class TransformTab(QWidget):
             self.dlg.db.finish_run(run["id"], status, "", "" if ok else
                                    "See the tool's Log tab for details.")
         except Exception:  # noqa: BLE001
-            pass
+            log_ignored_error("Could not record the workflow run in the history database.")
 
         def _after():
             if ok:

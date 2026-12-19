@@ -24,6 +24,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
+from . import style
 from ..core.qgis_utils import log_ignored_error, toolbox_entries
 from ..core.transforms import favourite_ids, rank_tools
 
@@ -122,6 +123,7 @@ class TransformTab(QWidget):
             if alg is None:
                 continue
             b = QPushButton(alg.icon(), alg.displayName())
+            style.set_role(b, "normal")
             b.setToolTip(f"{alg_id}\nRight-click to remove from favourites")
             b.clicked.connect(lambda _c=False, a=alg_id: self.open_tool(a))
             b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)

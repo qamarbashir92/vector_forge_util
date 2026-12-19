@@ -29,6 +29,7 @@ from qgis.PyQt.QtWidgets import (
 from ..core import paths
 from ..core.processor import crs_label
 from ..core.qgis_utils import open_file_sources
+from . import style
 from .widgets import LayerComboBox, LayerCheckList, OutputPathWidget
 
 STATUS_COLORS = {"ok": "#5cb85c", "warn": "#d4932c", "error": "#d9534f", "info": "#5b7fa6"}
@@ -91,6 +92,7 @@ class ToolPage(QWidget):
     TITLE = ""
     DESCRIPTION = ""
     OPERATION = "tool"
+    RUN_ICON = "mActionStart.svg"   # theme icon of the page's main (Run) button
 
     def __init__(self, dlg):
         super().__init__(dlg)
@@ -157,11 +159,10 @@ class ToolPage(QWidget):
         self.footer.addWidget(self.output, 1)
         return self.output
 
-    def add_run(self, text, slot):
+    def add_run(self, text, slot, icon=None):
         self.run_btn = QPushButton(text)
         self.run_btn.setDefault(False)
-        self.run_btn.setMinimumWidth(110)
-        self.run_btn.setStyleSheet("font-weight:600")
+        style.set_role(self.run_btn, "primary", icon or self.RUN_ICON)
         self.run_btn.clicked.connect(slot)
         self.footer.addWidget(self.run_btn)
         return self.run_btn

@@ -28,6 +28,7 @@ GROUP_STATS = ("sum", "mean", "min", "max", "median", "stddev", "unique", "fille
 
 class StatsPage(ToolPage):
     TITLE = "Statistics"
+    RUN_ICON = "mActionCalculateField.svg"
     DESCRIPTION = ("Summary statistics per field (count, NULLs, unique, min, max, mean, sum, "
                    "std dev), or a group-by table. Export the result to CSV or Excel.")
     OPERATION = "statistics"

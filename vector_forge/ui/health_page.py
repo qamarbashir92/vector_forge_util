@@ -11,6 +11,7 @@ from qgis.PyQt.QtWidgets import (
     QTableWidgetItem,
 )
 
+from . import style
 from ..core import health
 from ..core.jobs import health_scan_job
 from ..core.steps import health_fix_steps
@@ -30,6 +31,7 @@ FIXABLE = {health.INVALID, health.EMPTY, health.DUP_GEOM, health.MULTIPART,
 
 class HealthPage(ToolPage):
     TITLE = "Health Check"
+    RUN_ICON = "mIconSuccess.svg"
     DESCRIPTION = ("Scan a layer for invalid, empty or duplicate geometries, CRS problems "
                    "and empty fields, then fix them in one click. Fixes write a new layer; "
                    "the source is never changed.")
@@ -55,7 +57,8 @@ class HealthPage(ToolPage):
             opts.addWidget(cb)
         opts.addStretch(1)
         self.scan_btn = QPushButton("Scan")
-        self.scan_btn.setStyleSheet("font-weight:600")
+        style.set_role(self.scan_btn, "secondary", "search.svg",
+                       "Check the layer with the ticked checks")
         self.scan_btn.clicked.connect(self.scan)
         opts.addWidget(self.scan_btn)
 
@@ -139,10 +142,12 @@ class HealthPage(ToolPage):
             self.table.setItem(r, 2, st)
             if row.action:
                 b = QPushButton(row.action)
+                style.set_role(b, "secondary")
                 b.clicked.connect(lambda _c=False, k=row.key: self.row_action(k))
                 self.table.setCellWidget(r, 3, b)
             elif row.key == health.CRS and row.status in (health.WARN, health.ERROR):
                 b = QPushButton("Info")
+                style.set_role(b, "normal")
                 b.clicked.connect(self._crs_info)
                 self.table.setCellWidget(r, 3, b)
         self.table.resizeColumnsToContents()

@@ -62,7 +62,7 @@ VectorForge works on the vector layers loaded in your QGIS project, so add your 
 
 ### Tool list (sidebar)
 
-The tools are grouped into **Merge & Query**, **Quality**, **Edit**, **Export**, **Analyze** and **Automate**. Click a tool to open it. VectorForge remembers the last tool you used.
+The tools are shown as a tree, grouped into **Merge & Query**, **Quality**, **Edit**, **Export**, **Analyze** and **Automate**, with **History & Log** at the bottom. Click a group name (or its arrow) to collapse or expand it; VectorForge remembers which groups you closed. Click a tool to open it. VectorForge also remembers the last tool you used. While you type in **Find tool...**, only matching tools are shown and their groups open.
 
 ### A tool page
 

@@ -23,14 +23,16 @@ from qgis.PyQt.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
+    QHeaderView,
     QMenu,
     QMessageBox,
     QPushButton,
     QSplitter,
     QStackedWidget,
     QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QTreeWidgetItemIterator,
     QVBoxLayout,
     QWidget,
 )
@@ -39,6 +41,7 @@ from ..core import help_text
 from ..core.logdb import LogDB
 from ..core.qgis_utils import log_ignored_error, message_level, project_vector_layers
 from ..core.worker import CallableTask, ProcessingPipeline
+from . import style
 from .loader import LoaderOverlay
 
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -52,7 +55,7 @@ SECTIONS = (
          "mActionMergeFeatures.svg", "merge append combine schema fields"),
         ("sql", "SQL", "sql_tab", "SqlTab", "mIconVirtualLayer.svg",
          "query select spatialite virtual"),
-        ("join", "Table Join", "join_page", "TableJoinPage", "mIconJoin.svg",
+        ("join", "Table Join", "join_page", "TableJoinPage", "mIconTableLayer.svg",
          "attribute join csv excel table key lookup"),
         ("spatial_join", "Spatial Join", "spatial_join_page", "SpatialJoinPage",
          "mActionAddAllToOverview.svg", "location nearest within intersect count points"),
@@ -63,7 +66,7 @@ SECTIONS = (
         ("dupes", "Duplicates", "dupes_page", "DuplicatesPage", "mActionEditCopy.svg",
          "duplicate same double remove"),
         ("topology", "Topology", "topology_page", "TopologyPage",
-         "mActionNodeTool.svg", "gaps overlaps dangles undershoot"),
+         "mActionVertexTool.svg", "gaps overlaps dangles undershoot"),
         ("compare", "Compare Layers", "compare_page", "ComparePage",
          "mActionShowSelectedLayers.svg", "diff change version update"),
     )),
@@ -115,7 +118,9 @@ class MainDialog(QDialog):
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.WindowMinMaxButtonsHint
                             | Qt.WindowType.WindowCloseButtonHint)
         self.resize(980, 760)
+        self.setStyleSheet(style.stylesheet(self._is_dark()))
         self._build()
+        style.polish_buttons(self)
 
         self.loader = LoaderOverlay(self)
 
@@ -170,33 +175,7 @@ class MainDialog(QDialog):
         self.sidebar = QWidget()
         side = QVBoxLayout(self.sidebar)
         side.setContentsMargins(0, 0, 0, 0)
-        self.nav = QListWidget()
-        self.nav.setIconSize(QSize(16, 16))
-        self.nav.setMinimumWidth(170)
-        self.nav.setMaximumWidth(260)
-        self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.nav.setTextElideMode(Qt.TextElideMode.ElideRight)
-        bold = QFont()
-        bold.setBold(True)
-        bold.setPointSizeF(max(bold.pointSizeF() - 1, 7))
-        for title, items in SECTIONS:
-            if title:
-                head = QListWidgetItem(title)
-                head.setFlags(Qt.ItemFlag.NoItemFlags)
-                head.setFont(bold)
-                head.setForeground(Qt.GlobalColor.gray)
-                self.nav.addItem(head)
-            else:
-                sep = QListWidgetItem("")
-                sep.setFlags(Qt.ItemFlag.NoItemFlags)
-                sep.setSizeHint(QSize(10, 8))
-                self.nav.addItem(sep)
-            for key, label, _m, _c, icon, kw in items:
-                it = QListWidgetItem(QgsApplication.getThemeIcon(icon), label)
-                it.setData(ROLE_KEY, key)
-                it.setToolTip(kw)
-                self.nav.addItem(it)
-        self.nav.currentItemChanged.connect(self._on_nav)
+        self.nav = self._build_nav()
         side.addWidget(self.nav)
         split.addWidget(self.sidebar)
 
@@ -253,6 +232,7 @@ class MainDialog(QDialog):
         msg.setWordWrap(True)
         lay.addWidget(msg, 1)
         start = QPushButton("Getting started")
+        style.set_role(start, "secondary", "mActionHelpContents.svg")
         start.clicked.connect(lambda: self.open_url(help_text.guide_url("getting-started")))
         lay.addWidget(start)
         close = QPushButton("Got it")
@@ -261,12 +241,14 @@ class MainDialog(QDialog):
         self.welcome.setVisible(self.db.get_setting("welcome_done", "") != "1")
         return self.welcome
 
+    def _is_dark(self):
+        return self.palette().color(QPalette.ColorRole.Window).lightness() < 128
+
     def _panel_colors(self):
         """Colours for the welcome and help panels that stay readable in both
         light and dark QGIS themes (text colour is set explicitly, never
         inherited, so it can't end up white on a light background)."""
-        dark = self.palette().color(QPalette.ColorRole.Window).lightness() < 128
-        if dark:
+        if self._is_dark():
             return {"text": "#e8e8e8", "link": "#8cc4ff",
                     "welcome_bg": "#1f3550", "welcome_border": "#3d5f86",
                     "help_bg": "#33332d", "help_border": "#55554a"}
@@ -318,7 +300,7 @@ class MainDialog(QDialog):
 
     def current_key(self):
         it = self.nav.currentItem()
-        return it.data(ROLE_KEY) if it is not None else None
+        return it.data(0, ROLE_KEY) if it is not None else None
 
     def open_help(self, key=None):
         self.open_url(help_text.doc_url(key))
@@ -336,20 +318,114 @@ class MainDialog(QDialog):
         module = importlib.import_module(f"{__package__}.{mod}")
         widget = getattr(module, cls)(self)
         self._pages[key] = widget
+        style.polish_buttons(widget)
         self.stack.addWidget(widget)
         if hasattr(widget, "set_layers"):
             widget.set_layers(self._layers)
         return widget
 
+    def _build_nav(self):
+        """Tool tree: one expandable item per group, the tools as its children."""
+        nav = QTreeWidget()
+        nav.setObjectName("vfNav")
+        nav.setHeaderHidden(True)
+        nav.setColumnCount(1)
+        nav.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        nav.setRootIsDecorated(True)
+        nav.setIndentation(16)
+        nav.setAnimated(True)
+        nav.setExpandsOnDoubleClick(False)
+        nav.setUniformRowHeights(False)
+        nav.setIconSize(QSize(20, 20))
+        nav.setMinimumWidth(210)
+        nav.setMaximumWidth(320)
+        nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav.setTextElideMode(Qt.TextElideMode.ElideRight)
+        nav.setStyleSheet(
+            "#vfNav{font-size:10.5pt; outline:0}"
+            "#vfNav::item{padding:5px 4px; border-radius:3px}"
+            "#vfNav::item:hover{background:rgba(128,128,128,45)}"
+            "#vfNav::item:selected{background:palette(highlight);"
+            " color:palette(highlighted-text)}")
+
+        base = QFont(nav.font())
+        base.setPointSizeF(10.5)
+        group_font = QFont(base)
+        group_font.setBold(True)
+        group_font.setPointSizeF(10.5)
+        collapsed = set(filter(None, str(self.db.get_setting("nav_collapsed", "")).split(",")))
+        self._nav_groups = []
+        for title, items in SECTIONS:
+            parent = None
+            if title:
+                parent = QTreeWidgetItem(nav, [title.title()])
+                parent.setFont(0, group_font)
+                parent.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                parent.setData(0, ROLE_KEY, None)
+                parent.setSizeHint(0, QSize(10, 30))
+                self._nav_groups.append(parent)
+            for key, label, _m, _c, icon, kw in items:
+                it = QTreeWidgetItem([label])
+                qicon = QgsApplication.getThemeIcon(icon)
+                if qicon.isNull():  # icon missing in this QGIS version: keep text aligned
+                    qicon = QgsApplication.getThemeIcon("processingAlgorithm.svg")
+                it.setIcon(0, qicon)
+                it.setFont(0, base)
+                it.setData(0, ROLE_KEY, key)
+                it.setToolTip(0, f"{label}: {kw}")
+                it.setSizeHint(0, QSize(10, 28))
+                if parent is not None:
+                    parent.addChild(it)
+                else:
+                    nav.addTopLevelItem(it)
+            if parent is not None:
+                parent.setExpanded(title not in collapsed)
+
+        nav.itemClicked.connect(self._on_nav_clicked)
+        nav.itemExpanded.connect(lambda _i: self._save_nav_state())
+        nav.itemCollapsed.connect(lambda _i: self._save_nav_state())
+        nav.currentItemChanged.connect(self._on_nav)
+        return nav
+
+    def _on_nav_clicked(self, item, _col=0):
+        if item.data(0, ROLE_KEY) is None and item.childCount():
+            item.setExpanded(not item.isExpanded())   # a click on a group toggles it
+
+    def _save_nav_state(self):
+        if self.find_edit.text().strip():
+            return  # the filter expands groups; don't remember that
+        closed = [g.text(0).upper() for g in self._nav_groups if not g.isExpanded()]
+        self.db.set_setting("nav_collapsed", ",".join(closed))
+
+    def _tool_items(self):
+        it = QTreeWidgetItemIterator(self.nav)
+        while it.value():
+            item = it.value()
+            if item.data(0, ROLE_KEY):
+                yield item
+            it += 1
+
+    def nav_visible_labels(self):
+        """Labels of the visible tree rows, top to bottom (groups and tools)."""
+        out = []
+        it = QTreeWidgetItemIterator(self.nav)
+        while it.value():
+            item = it.value()
+            if not item.isHidden() and (item.parent() is None or not item.parent().isHidden()):
+                out.append(item.text(0))
+            it += 1
+        return out
+
     def open_page(self, key):
-        for i in range(self.nav.count()):
-            it = self.nav.item(i)
-            if it.data(ROLE_KEY) == key:
+        for it in self._tool_items():
+            if it.data(0, ROLE_KEY) == key:
+                if it.parent() is not None:
+                    it.parent().setExpanded(True)
                 self.nav.setCurrentItem(it)
                 return
 
     def _on_nav(self, item, _prev=None):
-        key = item.data(ROLE_KEY) if item is not None else None
+        key = item.data(0, ROLE_KEY) if item is not None else None
         if not key:
             return
         try:
@@ -367,27 +443,19 @@ class MainDialog(QDialog):
 
     def _filter_nav(self, text):
         q = text.strip().lower()
-        visible_in_section = False
-        head = None
-        for i in range(self.nav.count()):
-            it = self.nav.item(i)
-            key = it.data(ROLE_KEY)
-            if not key:
-                if head is not None:
-                    head.setHidden(bool(q) and not visible_in_section)
-                head, visible_in_section = it, False
-                continue
-            label, _m, _c, _i, kw = PAGE_INFO[key]
+        for it in self._tool_items():
+            label, _m, _c, _i, kw = PAGE_INFO[it.data(0, ROLE_KEY)]
             show = not q or all(w in (label + " " + kw).lower() for w in q.split())
             it.setHidden(not show)
-            visible_in_section = visible_in_section or show
-        if head is not None:
-            head.setHidden(bool(q) and not visible_in_section)
+        collapsed = set(filter(None, str(self.db.get_setting("nav_collapsed", "")).split(",")))
+        for g in self._nav_groups:
+            any_shown = any(not g.child(i).isHidden() for i in range(g.childCount()))
+            g.setHidden(bool(q) and not any_shown)
+            g.setExpanded(bool(q) or g.text(0).upper() not in collapsed)
 
     def _open_first_match(self):
-        for i in range(self.nav.count()):
-            it = self.nav.item(i)
-            if it.data(ROLE_KEY) and not it.isHidden():
+        for it in self._tool_items():
+            if not it.isHidden() and (it.parent() is None or not it.parent().isHidden()):
                 self.nav.setCurrentItem(it)
                 return
 

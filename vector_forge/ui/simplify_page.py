@@ -27,6 +27,7 @@ def _line_or_poly(lyr):
 
 class SimplifyPage(ToolPage):
     TITLE = "Simplify"
+    RUN_ICON = "mActionSimplify.svg"
     DESCRIPTION = ("Reduce the number of vertices of lines or polygons. Move the slider to see "
                    "how many vertices are removed and how much the shapes change.")
     OPERATION = "simplify"

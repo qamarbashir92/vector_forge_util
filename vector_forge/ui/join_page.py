@@ -20,6 +20,7 @@ from qgis.PyQt.QtWidgets import (
     QVBoxLayout,
 )
 
+from . import style
 from ..core import joins
 from ..core.jobs import join_keys_job
 from ..core.steps import table_join_steps
@@ -116,6 +117,7 @@ class TableJoinPage(ToolPage):
 
         self.add_output("join_output")
         chk = QPushButton("Check")
+        style.set_role(chk, "secondary", "search.svg", "Compare the keys and show the match report")
         chk.clicked.connect(self.check)
         self.footer.addWidget(chk)
         self.add_run("Join", self.run_join)

@@ -23,6 +23,7 @@ from .widgets import FolderPicker, OutputPathWidget
 
 class BatchExportPage(ToolPage):
     TITLE = "Batch Export"
+    RUN_ICON = "mActionFileSave.svg"
     DESCRIPTION = ("Export several layers in one go: all into one GeoPackage, or one file "
                    "per layer in any common format, with optional reprojection.")
     OPERATION = "export"

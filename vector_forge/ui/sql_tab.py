@@ -31,6 +31,7 @@ try:  # Qt6 / QGIS 4
 except ImportError:  # Qt5 / QGIS 3
     from qgis.PyQt.QtWidgets import QShortcut
 
+from . import style
 from ..core import sql_helpers
 from ..core.processor import JobError, build_virtual_layer, preview_job, sql_export_steps
 from .code_editor import CodeEditor
@@ -128,7 +129,7 @@ class SqlTab(QWidget):
         self.run_btn = QPushButton("Run && Export")
         self.run_btn.setToolTip("Run the selected text, or the whole query if nothing "
                                 "is selected, and save the result")
-        self.run_btn.setMinimumHeight(30)
+        style.set_role(self.run_btn, "primary", "mActionFileSave.svg")
         self.run_btn.clicked.connect(self.run_export)
         ex.addWidget(self.output, 1)
         ex.addWidget(self.run_btn)
@@ -156,7 +157,7 @@ class SqlTab(QWidget):
         self.preview_btn = btn("▶ Run", "Run the selected text, or the whole query if "
                                "nothing is selected, and preview the result "
                                "(Ctrl+Enter or F5)", self.preview)
-        self.preview_btn.setStyleSheet("QPushButton{font-weight:bold; color:#1a7f37}")
+        style.set_role(self.preview_btn, "secondary")
         sep()
         self.undo_btn = btn("↶", "Undo (Ctrl+Z)", lambda: self.editor.undo(), 30)
         self.redo_btn = btn("↷", "Redo (Ctrl+Y)", lambda: self.editor.redo(), 30)

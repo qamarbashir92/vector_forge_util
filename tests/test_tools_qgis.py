@@ -116,11 +116,30 @@ class ToolsIntegration(unittest.TestCase):
             dlg.open_page(key)
             self.assertIs(dlg.stack.currentWidget(), dlg.page(key), key)
         self.assertEqual(self.db.get_setting("last_page"), "history")
+        # every button of every page is styled; each page's main action is primary
+        from qgis.PyQt.QtWidgets import QPushButton
+        for key in PAGE_INFO:
+            page = dlg.page(key)
+            for btn in page.findChildren(QPushButton):
+                self.assertIn(btn.property("vfRole"),
+                              ("primary", "secondary", "danger", "normal"), (key, btn.text()))
+            run_btn = getattr(page, "run_btn", None)
+            if run_btn is not None:
+                self.assertEqual(run_btn.property("vfRole"), "primary", key)
         dlg.find_edit.setText("dupl")
-        visible = [dlg.nav.item(i).text() for i in range(dlg.nav.count())
-                   if not dlg.nav.item(i).isHidden()]
-        self.assertEqual(visible, ["QUALITY", "Duplicates"])
+        self.assertEqual(dlg.nav_visible_labels(), ["Quality", "Duplicates"])
+        # a collapsed group is remembered, reopened by a search, and restored after it
+        quality = [g for g in dlg._nav_groups if g.text(0) == "Quality"][0]
         dlg.find_edit.clear()
+        quality.setExpanded(False)
+        self.assertIn("QUALITY", self.db.get_setting("nav_collapsed"))
+        dlg.find_edit.setText("dupl")
+        self.assertTrue(quality.isExpanded())
+        dlg.find_edit.clear()
+        self.assertFalse(quality.isExpanded())
+        dlg.open_page("dupes")  # opening a tool expands its group
+        self.assertTrue(quality.isExpanded())
+        self.assertEqual(dlg.current_key(), "dupes")
         h = dlg.page("health")
         h.layer_cb.select_layer_id(self.poly.id())
         self.assertIn("5 feature", h._info_labels[0][1].text())

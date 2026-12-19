@@ -25,6 +25,7 @@ FILTERS = (("changes", "Added, deleted and changed"), ("added", "Added"),
 
 class ComparePage(ToolPage):
     TITLE = "Compare Layers"
+    RUN_ICON = "mActionShowSelectedLayers.svg"
     DESCRIPTION = ("Compare an old and a new version of a layer by an ID field and list the "
                    "added, deleted and changed features (attributes and geometry).")
     OPERATION = "compare"

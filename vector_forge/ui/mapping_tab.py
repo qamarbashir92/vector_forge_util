@@ -21,6 +21,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
+from . import style
 from ..core import mapper
 from ..core.processor import MergeJob, crs_label
 from .widgets import ROLE_ID, LayerComboBox, OutputPathWidget
@@ -113,9 +114,12 @@ class MappingTab(QWidget):
         self.output = OutputPathWidget(self.dlg.db, "merge_output")
         ol.addWidget(self.output)
         self.run_btn = QPushButton("Merge && Export")
+        style.set_role(self.run_btn, "primary", "mActionMergeFeatures.svg",
+                       "Check the inputs, then merge both layers into the output file")
         self.run_btn.setMinimumHeight(32)
+        self.run_btn.setMinimumWidth(170)
         self.run_btn.clicked.connect(self.run_merge)
-        ol.addWidget(self.run_btn)
+        ol.addWidget(self.run_btn, 0, Qt.AlignmentFlag.AlignRight)
         root.addWidget(out_box)
 
         self.primary_cb.layerChanged.connect(self._on_primary_changed)

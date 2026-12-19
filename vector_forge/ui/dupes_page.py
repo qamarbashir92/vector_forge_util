@@ -15,6 +15,7 @@ from qgis.PyQt.QtWidgets import (
     QVBoxLayout,
 )
 
+from . import style
 from ..core import dupes
 from ..core.jobs import duplicates_job
 from ..core.steps import copy_steps
@@ -28,6 +29,7 @@ GEOM_MODES = (("none", "Don't compare geometry"), ("exact", "Identical geometry"
 
 class DuplicatesPage(ToolPage):
     TITLE = "Duplicates"
+    RUN_ICON = "mActionFileSave.svg"
     DESCRIPTION = ("Find features that repeat by attribute values, by geometry, or both. "
                    "Review the groups, choose which one to keep, then remove the extra copies.")
     OPERATION = "duplicates"
@@ -65,7 +67,7 @@ class DuplicatesPage(ToolPage):
         gform.addRow("Tolerance:", self.tol)
         fl.addLayout(gform)
         find = QPushButton("Find duplicates")
-        find.setStyleSheet("font-weight:600")
+        style.set_role(find, "secondary", "search.svg")
         find.clicked.connect(self.find)
         fl.addWidget(find)
         mid.addWidget(fbox, 2)
@@ -91,6 +93,8 @@ class DuplicatesPage(ToolPage):
         self.sel_btn = QPushButton("Select extra copies")
         self.sel_btn.clicked.connect(self.select_extras)
         self.del_btn = QPushButton("Delete extras from layer")
+        style.set_role(self.del_btn, "danger", "mActionDeleteSelectedFeatures.svg",
+                       "Delete the extra copies from the source layer (asks first)")
         self.del_btn.clicked.connect(self.delete_extras)
         for b in (self.sel_btn, self.del_btn):
             b.setEnabled(False)

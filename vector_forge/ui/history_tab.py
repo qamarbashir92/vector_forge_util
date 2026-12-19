@@ -18,6 +18,8 @@ from qgis.PyQt.QtWidgets import (
 )
 from qgis.PyQt.QtCore import Qt
 
+from . import style
+
 
 def _fill(table, headers, rows):
     table.clear()
@@ -42,6 +44,8 @@ class HistoryTab(QWidget):
                            ("Clear history", self.clear),
                            ("Open data folder", self.open_folder)):
             b = QPushButton(text)
+            if text == "Clear history":
+                style.set_role(b, "danger")
             b.clicked.connect(slot)
             bar.addWidget(b)
         bar.addStretch(1)

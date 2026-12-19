@@ -15,6 +15,7 @@ from qgis.PyQt.QtWidgets import (
     QPushButton,
 )
 
+from . import style
 from ..core import exporter
 from ..core.jobs import unique_values_job
 from ..core.steps import split_steps
@@ -26,6 +27,7 @@ ROLE = Qt.ItemDataRole.UserRole
 
 class SplitPage(ToolPage):
     TITLE = "Split by Attribute"
+    RUN_ICON = "mActionSplitFeatures.svg"
     DESCRIPTION = ("Write one file per unique value of a field (for example one file per "
                    "district). Load the values, untick the ones you don't need, and run.")
     OPERATION = "split"
@@ -37,6 +39,7 @@ class SplitPage(ToolPage):
         frow = QHBoxLayout()
         frow.addWidget(self.field_cb, 1)
         load = QPushButton("Load values")
+        style.set_role(load, "secondary", "mActionRefresh.svg")
         load.clicked.connect(self.load_values)
         frow.addWidget(load)
         form.addRow("Split by field:", frow)

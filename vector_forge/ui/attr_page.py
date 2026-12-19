@@ -35,6 +35,7 @@ ROLE = Qt.ItemDataRole.UserRole
 
 class AttributeEditorPage(ToolPage):
     TITLE = "Attribute Editor"
+    RUN_ICON = "mActionSaveEdits.svg"
     DESCRIPTION = ("Rename, retype, reorder or delete fields, and queue value operations "
                    "(fill NULLs, find & replace, trim, case, auto-ID, area/length, X/Y). "
                    "Apply them in place or to a new layer.")

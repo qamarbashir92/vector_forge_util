@@ -40,6 +40,7 @@ EXAMPLE = ("# One point per line, for example:\n"
 
 class CoordsPage(ToolPage):
     TITLE = "Coords → Points"
+    RUN_ICON = "mActionCapturePoint.svg"
     DESCRIPTION = ("Paste coordinates (decimal degrees, DMS, UTM or projected X Y) or load a "
                    "text/CSV file, check the preview, and create a point layer.")
     OPERATION = "coords"

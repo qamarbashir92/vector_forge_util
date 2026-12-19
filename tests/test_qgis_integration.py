@@ -269,6 +269,19 @@ class ProcessingIntegration(unittest.TestCase):
         loop.exec()
         self.assertFalse(dlg.is_busy())
         self.assertEqual(self.db.recent_runs(), [])  # ignored run was never logged
+        # help: the "How to use" panel follows the open tool; the welcome banner hides
+        dlg.open_page("health")
+        self.assertEqual(dlg.current_key(), "health")
+        self.assertIn("Scan", dlg.help_lbl.text())
+        self.assertIn("health-check.md", dlg.help_lbl.text())
+        self.assertFalse(dlg.help_toggle.isChecked())  # collapsed by default
+        self.assertTrue(dlg.help_lbl.isHidden())
+        dlg.help_toggle.setChecked(True)
+        self.assertFalse(dlg.help_lbl.isHidden())
+        self.assertEqual(self.db.get_setting("help_panel_open"), "1")
+        dlg.help_toggle.setChecked(False)
+        dlg._dismiss_welcome()
+        self.assertEqual(self.db.get_setting("welcome_done"), "1")
         dlg.cleanup()
         dlg.deleteLater()
 

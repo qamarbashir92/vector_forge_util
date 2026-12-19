@@ -41,6 +41,10 @@ class SimplifyPage(ToolPage):
         of = self.group("Options", QFormLayout())
         self.method_cb = QComboBox()
         self.method_cb.addItems(list(METHODS))
+        self.method_cb.setToolTip("Distance: removes vertices closer than the tolerance to the "
+                                  "simplified line (classic).\nSnap to grid: moves vertices to "
+                                  "a grid of this size.\nArea: removes vertices that form "
+                                  "small triangles first (smoother shapes).")
         of.addRow("Method:", self.method_cb)
         row = QHBoxLayout()
         self.slider = QSlider(Qt.Orientation.Horizontal)
@@ -49,6 +53,8 @@ class SimplifyPage(ToolPage):
         self.tol.setDecimals(6)
         self.tol.setRange(0, 1e9)
         self.tol.setValue(1.0)
+        self.tol.setToolTip("Larger = fewer vertices and more change (layer units). "
+                            "Watch the preview below.")
         row.addWidget(self.slider, 1)
         row.addWidget(self.tol)
         of.addRow("Tolerance:", row)

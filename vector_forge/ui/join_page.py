@@ -82,6 +82,8 @@ class TableJoinPage(ToolPage):
         oform.addRow("", self.norm_chk)
         self.prefix = QLineEdit()
         self.prefix.setPlaceholderText("optional, e.g. t_")
+        self.prefix.setToolTip("Added in front of every joined field name, to avoid clashes "
+                               "with the layer's fields")
         oform.addRow("Field prefix:", self.prefix)
         self.discard_chk = QCheckBox("Drop layer features without a match")
         oform.addRow("", self.discard_chk)

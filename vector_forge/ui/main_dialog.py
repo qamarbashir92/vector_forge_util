@@ -13,17 +13,19 @@ import os
 from functools import partial
 
 from qgis.core import QgsApplication, QgsProject, QgsVectorLayer
-from qgis.PyQt.QtCore import QSize, Qt, QTimer
-from qgis.PyQt.QtGui import QFont, QIcon
+from qgis.PyQt.QtCore import QSize, Qt, QTimer, QUrl
+from qgis.PyQt.QtGui import QDesktopServices, QFont, QIcon, QPalette
 from qgis.PyQt.QtWidgets import (
     QApplication,
     QCheckBox,
     QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSplitter,
@@ -33,6 +35,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
+from ..core import help_text
 from ..core.logdb import LogDB
 from ..core.qgis_utils import log_ignored_error, message_level, project_vector_layers
 from ..core.worker import CallableTask, ProcessingPipeline
@@ -159,7 +162,9 @@ class MainDialog(QDialog):
         self.add_to_map_chk = QCheckBox("Add result to QGIS map")
         self.add_to_map_chk.setChecked(True)
         bar.addWidget(self.add_to_map_chk)
+        bar.addWidget(self._build_help_button())
         root.addLayout(bar)
+        root.addWidget(self._build_welcome())
 
         split = QSplitter(Qt.Orientation.Horizontal)
         self.sidebar = QWidget()
@@ -195,8 +200,14 @@ class MainDialog(QDialog):
         side.addWidget(self.nav)
         split.addWidget(self.sidebar)
 
+        right = QWidget()
+        right_lay = QVBoxLayout(right)
+        right_lay.setContentsMargins(0, 0, 0, 0)
+        right_lay.setSpacing(2)
+        right_lay.addWidget(self._build_help_panel())
         self.stack = QStackedWidget()
-        split.addWidget(self.stack)
+        right_lay.addWidget(self.stack, 1)
+        split.addWidget(right)
         split.setStretchFactor(1, 1)
         split.setSizes([190, 800])
         root.addWidget(split, 1)
@@ -205,6 +216,116 @@ class MainDialog(QDialog):
         root.addWidget(self.status_lbl)
         last = self.db.get_setting("last_page", "mapping")
         self.open_page(last if last in PAGE_INFO else "mapping")
+
+    # ------------------------------------------------------------------ help
+    def _build_help_button(self):
+        btn = QToolButton()
+        btn.setText("? Help")
+        btn.setToolTip("Open the user guide for the current tool")
+        btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        btn.clicked.connect(lambda: self.open_help(self.current_key()))
+        menu = QMenu(btn)
+        menu.addAction("Guide for this tool", lambda: self.open_help(self.current_key()))
+        menu.addAction("Getting started", lambda: self.open_url(
+            help_text.guide_url("getting-started")))
+        menu.addAction("All tools (user guide)", lambda: self.open_url(help_text.doc_url()))
+        menu.addAction("FAQ and troubleshooting", lambda: self.open_url(
+            help_text.guide_url("faq")))
+        menu.addSeparator()
+        menu.addAction("Show welcome tips", lambda: self.welcome.setVisible(True))
+        menu.addAction("Report a problem...", lambda: self.open_url(help_text.ISSUES_URL))
+        btn.setMenu(menu)
+        self.help_btn = btn
+        return btn
+
+    def _build_welcome(self):
+        self.welcome = QFrame()
+        self.welcome.setObjectName("vfWelcome")
+        c = self._panel_colors()
+        self.welcome.setStyleSheet(
+            f"#vfWelcome{{background:{c['welcome_bg']}; border:1px solid {c['welcome_border']};"
+            f" border-radius:4px}} #vfWelcome QLabel{{color:{c['text']}; background:transparent}}")
+        lay = QHBoxLayout(self.welcome)
+        lay.setContentsMargins(8, 4, 4, 4)
+        msg = QLabel("<b>Welcome to VectorForge!</b> Pick a tool on the left, choose a layer, "
+                     "set the options and press the Run button at the bottom. Each tool has "
+                     "a <b>How to use</b> panel, and <b>? Help</b> opens the full guide.")
+        msg.setWordWrap(True)
+        lay.addWidget(msg, 1)
+        start = QPushButton("Getting started")
+        start.clicked.connect(lambda: self.open_url(help_text.guide_url("getting-started")))
+        lay.addWidget(start)
+        close = QPushButton("Got it")
+        close.clicked.connect(self._dismiss_welcome)
+        lay.addWidget(close)
+        self.welcome.setVisible(self.db.get_setting("welcome_done", "") != "1")
+        return self.welcome
+
+    def _panel_colors(self):
+        """Colours for the welcome and help panels that stay readable in both
+        light and dark QGIS themes (text colour is set explicitly, never
+        inherited, so it can't end up white on a light background)."""
+        dark = self.palette().color(QPalette.ColorRole.Window).lightness() < 128
+        if dark:
+            return {"text": "#e8e8e8", "link": "#8cc4ff",
+                    "welcome_bg": "#1f3550", "welcome_border": "#3d5f86",
+                    "help_bg": "#33332d", "help_border": "#55554a"}
+        return {"text": "#202020", "link": "#0b57d0",
+                "welcome_bg": "#eef4fb", "welcome_border": "#b9cde4",
+                "help_bg": "#f7f7f2", "help_border": "#e0e0d0"}
+
+    def _dismiss_welcome(self):
+        self.welcome.setVisible(False)
+        self.db.set_setting("welcome_done", "1")
+
+    def _build_help_panel(self):
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(6, 0, 6, 0)
+        lay.setSpacing(2)
+        self.help_toggle = QToolButton()
+        self.help_toggle.setCheckable(True)
+        self.help_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.help_toggle.setAutoRaise(True)
+        self.help_toggle.setText("How to use this tool")
+        self.help_toggle.toggled.connect(self._set_help_open)
+        lay.addWidget(self.help_toggle)
+        self.help_lbl = QLabel()
+        self.help_lbl.setWordWrap(True)
+        self.help_lbl.setTextFormat(Qt.TextFormat.RichText)
+        self.help_lbl.setOpenExternalLinks(True)
+        c = self._panel_colors()
+        self.help_lbl.setStyleSheet(
+            f"QLabel{{background:{c['help_bg']}; color:{c['text']};"
+            f" border:1px solid {c['help_border']}; border-radius:4px; padding:6px}}")
+        lay.addWidget(self.help_lbl)
+        opened = self.db.get_setting("help_panel_open", "0") == "1"
+        self.help_toggle.setChecked(opened)
+        self._set_help_open(opened)
+        return box
+
+    def _set_help_open(self, on):
+        self.help_toggle.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+        self.help_lbl.setVisible(bool(on) and bool(self.help_lbl.text()))
+        self.db.set_setting("help_panel_open", "1" if on else "0")
+
+    def _update_help(self, key):
+        html = help_text.help_html(key).replace(
+            "<a href=", f"<a style='color:{self._panel_colors()['link']}' href=")
+        self.help_lbl.setText(html)
+        self.help_toggle.setVisible(bool(html))
+        self.help_lbl.setVisible(bool(html) and self.help_toggle.isChecked())
+
+    def current_key(self):
+        it = self.nav.currentItem()
+        return it.data(ROLE_KEY) if it is not None else None
+
+    def open_help(self, key=None):
+        self.open_url(help_text.doc_url(key))
+
+    def open_url(self, url):
+        if not QDesktopServices.openUrl(QUrl(url)):
+            self.notify(f"Could not open the browser. The guide is at: {url}", "Warning", 10)
 
     # ----------------------------------------------------------- navigation
     def page(self, key, create=True):
@@ -239,6 +360,7 @@ class MainDialog(QDialog):
                             traceback.format_exc())
             return
         self.stack.setCurrentWidget(w)
+        self._update_help(key)
         self.db.set_setting("last_page", key)
         if key == "history":
             w.reload()

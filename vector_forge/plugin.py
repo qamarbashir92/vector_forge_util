@@ -20,6 +20,7 @@ class VectorForgePlugin:
     def __init__(self, iface):
         self.iface = iface
         self.action = None
+        self.help_action = None
         self.dialog = None
         self.db = None
 
@@ -36,6 +37,10 @@ class VectorForgePlugin:
         self.action.triggered.connect(self.run)
         self.iface.addToolBarIcon(self.action)
         self.iface.addPluginToVectorMenu(MENU, self.action)
+        self.help_action = QAction("User guide", self.iface.mainWindow())
+        self.help_action.setToolTip("Open the VectorForge user guide in your browser")
+        self.help_action.triggered.connect(self.open_guide)
+        self.iface.addPluginToVectorMenu(MENU, self.help_action)
         self.db.info("Plugin loaded", "plugin")
 
     def unload(self):
@@ -49,6 +54,10 @@ class VectorForgePlugin:
                     if self.db is not None:
                         self.db.error(f"Unload: {step.__name__} failed: {exc}", "plugin")
             self.dialog = None
+        if self.help_action is not None:
+            self.iface.removePluginVectorMenu(MENU, self.help_action)
+            self.help_action.deleteLater()
+            self.help_action = None
         if self.action is not None:
             self.iface.removePluginVectorMenu(MENU, self.action)
             self.iface.removeToolBarIcon(self.action)
@@ -64,3 +73,10 @@ class VectorForgePlugin:
         self.dialog.show()
         self.dialog.raise_()
         self.dialog.activateWindow()
+
+    def open_guide(self):
+        from qgis.PyQt.QtCore import QUrl
+        from qgis.PyQt.QtGui import QDesktopServices
+
+        from .core.help_text import guide_url
+        QDesktopServices.openUrl(QUrl(guide_url("getting-started")))

@@ -63,6 +63,8 @@ class SpatialJoinPage(ToolPage):
         self.method_cb = QComboBox()
         self.method_cb.addItems(list(joins.ATTR_METHODS))
         self.method_cb.setCurrentIndex(1)
+        self.method_cb.setToolTip("What to do when a target feature matches several join "
+                                  "features")
         self.opt_form.addRow("Join type:", self.method_cb)
         sumw = QWidget()
         sgrid = QGridLayout(sumw)
@@ -77,14 +79,19 @@ class SpatialJoinPage(ToolPage):
         self.opt_form.addRow("Summaries:", sumw)
         self.neigh = QSpinBox()
         self.neigh.setRange(1, 1000)
+        self.neigh.setToolTip("How many nearest join features to take for each target feature")
         self.opt_form.addRow("Neighbors:", self.neigh)
         self.maxd = QDoubleSpinBox()
         self.maxd.setRange(0, 1e12)
         self.maxd.setDecimals(3)
         self.maxd.setSpecialValueText("no limit")
+        self.maxd.setToolTip("Ignore join features farther than this (target layer units); "
+                             "0 = no limit")
         self.opt_form.addRow("Max distance:", self.maxd)
         self.prefix = QLineEdit()
         self.prefix.setPlaceholderText("optional, e.g. j_")
+        self.prefix.setToolTip("Added in front of every joined field name, to avoid clashes "
+                               "with the target layer's fields")
         self.opt_form.addRow("Field prefix:", self.prefix)
         self.discard_chk = QCheckBox("Drop target features without a match")
         self.opt_form.addRow("", self.discard_chk)

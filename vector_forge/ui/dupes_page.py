@@ -59,6 +59,9 @@ class DuplicatesPage(ToolPage):
         self.tol.setRange(0, 1e9)
         self.tol.setDecimals(6)
         self.tol.setValue(0.001)
+        self.tol.setToolTip("Used with 'Same geometry within tolerance': geometries whose "
+                            "vertices are closer than this distance (layer units) count as "
+                            "the same")
         gform.addRow("Tolerance:", self.tol)
         fl.addLayout(gform)
         find = QPushButton("Find duplicates")
@@ -80,6 +83,8 @@ class DuplicatesPage(ToolPage):
         self.keep_cb = QComboBox()
         for key, label in dupes.KEEP_RULES:
             self.keep_cb.addItem(label, key)
+        self.keep_cb.setToolTip("Which feature of each duplicate group is kept; the others "
+                                "are the 'extra copies'")
         krow.addWidget(self.keep_cb, 1)
         rl.addLayout(krow)
         arow = QHBoxLayout()

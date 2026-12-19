@@ -5,7 +5,7 @@ qgisMaximumVersion=4.99
 supportsQt6=True
 description=Everyday vector toolkit: field mapping & merge, spatial SQL, joins, health check, duplicates, topology, layer compare, bulk attribute editing, batch export, split, statistics, coordinates to points and saved workflows.
 about=VectorForge puts the vector tasks you do every day in one window with a grouped tool list: Mapping & Merge, SQL on virtual layers, Table Join with a match report, Spatial Join, Health Check (invalid / empty / duplicate geometries, CRS sanity, empty fields, one-click fixes), Duplicates, Topology (gaps, overlaps, dangles), Compare Layers, Attribute Editor (rename / retype / reorder fields, fill NULLs, replace, trim, case, auto-ID, area / length, X/Y), Simplify with live preview, Coordinates to Points (decimal, DMS, UTM), Batch Export, Split by Attribute, Statistics, saved Workflows and the QGIS Processing Toolbox with favourites. Heavy work runs in background tasks behind a loader overlay; runs and logs are kept in a local SQLite database. Every tool has a built-in How to use panel, and the Help button opens the user guide.
-version=0.1.1
+version=0.2.0
 author=Qamar Bashir
 email=qamarbashir92@gmail.com
 homepage=https://github.com/qamarbashir92/vector_forge_util/blob/main/docs/README.md
@@ -14,5 +14,15 @@ repository=https://github.com/qamarbashir92/vector_forge_util
 category=Vector
 icon=icon.svg
 experimental=True
+changelog=
+    0.2.0
+    - User guide: getting started, FAQ and a page for every tool (docs/ on GitHub)
+    - "How to use this tool" panel on every page, ? Help button and Vector menu "User guide" entry
+    - Welcome tips for first-time users
+    - Sidebar is now a tree with collapsible groups, larger text and icons
+    - Clearer action buttons: main actions highlighted, hover / pressed / disabled states
+    - Readable help panels in dark themes; more tooltips on tolerance and join options
+    0.1.1
+    - Security scan fixes for the plugin repository
 deprecated=False
 tags=vector,merge,field mapping,sql,virtual layer,join,spatial join,validation,topology,duplicates,compare,attributes,export,split,statistics,coordinates,workflow,processing
